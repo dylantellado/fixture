@@ -1,0 +1,71 @@
+{
+  "thread_id": "example-thread-1",
+  "now": "2026-11-11T10:00:00-05:00",
+  "user": {
+    "name": "Sam Rivera",
+    "email": "sam.rivera@example.edu",
+    "timezone": "America/New_York"
+  },
+  "thread": [
+    {
+      "from": "Dana Whitfield <dana.whitfield@larkmoor.example.com>",
+      "to": "Sam Rivera <sam.rivera@example.edu>",
+      "cc": "",
+      "date": "Mon, 09 Nov 2026 08:41:00 -0500",
+      "subject": "Larkmoor Partners: introductory call",
+      "body": "Dear Sam,\n\nThank you for your interest in the Larkmoor Partners summer analyst program. I would like to schedule a 30-minute introductory call to discuss your background and the role. Please let me know your availability over the coming two weeks.\n\nKind regards,\nDana Whitfield\nCampus Recruiting, Larkmoor Partners",
+      "from_user": false,
+      "label": "new_request",
+      "needs_response": true
+    },
+    {
+      "from": "Sam Rivera <sam.rivera@example.edu>",
+      "to": "Dana Whitfield <dana.whitfield@larkmoor.example.com>",
+      "cc": "",
+      "date": "Mon, 09 Nov 2026 13:10:00 -0500",
+      "subject": "Re: Larkmoor Partners: introductory call",
+      "body": "Dear Dana,\n\nThank you for reaching out. I would be glad to talk. Here are a few times that work for me:\n\n- Thu, Nov 12, 3:30–4:00 PM EST\n- Fri, Nov 13, 2:00–2:30 PM EST\n- Mon, Nov 16, 10:00–10:30 AM EST\n\nBest regards,\nSam",
+      "from_user": true,
+      "label": "proposed_times",
+      "needs_response": false
+    },
+    {
+      "from": "Dana Whitfield <dana.whitfield@larkmoor.example.com>",
+      "to": "Sam Rivera <sam.rivera@example.edu>",
+      "cc": "",
+      "date": "Tue, 10 Nov 2026 09:02:00 -0500",
+      "subject": "Re: Larkmoor Partners: introductory call",
+      "body": "Hi Sam,\n\nThursday at 3:30 works well. We'll use Zoom: https://larkmoor.zoom.us/j/8125550199\n\nTalk soon,\nDana",
+      "from_user": false,
+      "label": "acceptance",
+      "needs_response": false
+    }
+  ],
+  "busy": [
+    {
+      "start": "2026-11-09T13:00:00-05:00",
+      "end": "2026-11-09T14:00:00-05:00"
+    },
+    {
+      "start": "2026-11-10T09:00:00-05:00",
+      "end": "2026-11-10T12:00:00-05:00"
+    },
+    {
+      "start": "2026-11-10T13:00:00-05:00",
+      "end": "2026-11-10T17:00:00-05:00"
+    },
+    {
+      "start": "2026-11-11T10:00:00-05:00",
+      "end": "2026-11-11T11:15:00-05:00"
+    },
+    {
+      "start": "2026-11-11T13:30:00-05:00",
+      "end": "2026-11-11T15:00:00-05:00"
+    },
+    {
+      "start": "2026-11-12T09:00:00-05:00",
+      "end": "2026-11-12T12:00:00-05:00"
+    }
+  ],
+  "busy_until": "2026-11-25T10:00:00-05:00"
+}
