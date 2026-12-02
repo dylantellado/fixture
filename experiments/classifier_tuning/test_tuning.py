@@ -113,6 +113,6 @@ def test_run_end_to_end_with_a_fake_model(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "HERE", tmp_path)
     assert main.main(["--harness", str(PROD), "--data-root", str(root), "--no-wandb"]) == 0
     run = next((tmp_path / "runs").iterdir())
-    predictions = [json.loads(l) for l in (run / "predictions.jsonl").read_text().splitlines()]
+    predictions = [json.loads(line) for line in (run / "predictions.jsonl").read_text().splitlines()]
     assert len(predictions) == 2 and all(p["user_id"] == "user_05" for p in predictions)
     assert "needs_response/accuracy | 1.000" in (run / "report.md").read_text()

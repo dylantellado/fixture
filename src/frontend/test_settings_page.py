@@ -6,7 +6,6 @@ import html
 import json
 import os
 from base64 import b64encode
-from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -211,7 +210,7 @@ def test_dashboard_shows_drafts_attention_and_activity(dashboard, monkeypatch):
     assert "Gmail drafts" in page and "Check now" in page and "Pause" in page
     assert "Needs your attention" in page and "Riley Chen" in page and "No free 30-minute time" in page
     assert 'action="/auto-drafts/dash-attn/dismiss"' in page
-    assert 'data-message-id="dash-attn" data-thread-id="t-dash-2"' in page  # Draft reply right there
+    assert 'href="/draft/t-dash-2/dash-attn"' in page  # Draft reply in Gmail right there
     assert "Fixture activity" in page and "Offers 2 times from your calendar." in page and "rules v2.0" in page
     assert "Draft in Gmail" in page and "#all/t-dash-1" in page
 

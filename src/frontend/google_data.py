@@ -409,6 +409,7 @@ def format_email(message: dict) -> dict:
         "address": address,
         "subject": subject,
         "date": format_day(received.date()),
+        "received": received.isoformat(),  # the full date and time (ISO 8601), e.g. for the chat service
         "unread": "UNREAD" in message.get("labelIds", []),
         "snippet": snippet,
         "scheduling_match": find_scheduling_keyword(f"{subject} {snippet}"),

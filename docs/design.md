@@ -1,0 +1,231 @@
+# Application design
+
+How Fixture is put together: what each piece does, how data moves through it, and where to find
+the details. This page is the overview. The exact file paths, schemas and API shapes live in the
+README's [Data contract](../README.md#data-contract), and each service's own README.
+
+**Fixture's one rule:** it must never break a rule the user set. So the model (Gemini) only writes
+text. Plain Python code computes every time Fixture offers and checks every draft and every
+meeting against the user's calendar and rules before anyone sees it. Fixture never sends email:
+replies go to the user's own Gmail drafts. It writes to a calendar only to add a meeting the user
+approved on the dashboard (no guests, no notifications).
+
+## User interface
+
+| Screen | What it's for | Picture |
+|---|---|---|
+| Sign in | Google sign-in (read Calendar and Gmail; optionally create Gmail drafts) | |
+| Dashboard | Upcoming events; recent emails with live labels and a "Needs response" badge; **Draft reply in Gmail**; the Gmail drafts card, **Needs your attention**, **Fixture activity**, and **Scheduling threads** (each thread's stage, with Review and "Add to my calendar" for an agreed meeting) | [MS1 wireframe](mockup/ms1_wireframe.png) |
+| Settings (`/settings`) | The user's rules: hours for each weekday, buffer, notice, horizon, meeting length, and Fixed / Protected / Flexible event tiers | |
+| Chat (`/chat`) | Ask about your schedule and emails, or a fake demo mailbox with no sign-in; answers cite their sources. It replaced the MS2 search page (`/search` redirects here) | [MS2 search page](mockup/search_page.png) |
+| Draft tab (`/draft/<thread>/<email>`) | Opened in a new tab by "Draft reply in Gmail": drafts a checked reply, puts it in Gmail drafts and opens the thread in Gmail, or says why it couldn't | |
+| About (`/about`) | How the pipeline works, with the live status of the API and database | [how it works](mockup/how_it_works.png) |
+
+**Main user flow:** sign in → set your rules on Settings → turn on Gmail drafts → new scheduling
+emails get a checked reply waiting in Gmail drafts (or show up under "Needs your attention" with
+the reason) → you review and send it yourself from Gmail → when both sides agree on a time, the
+thread shows "time agreed" → you review the event and click "Add to my calendar".
+
+What changed since the Milestone 1 wireframe: [`mockup/README.md`](mockup/README.md).
+
+## Solution architecture
+
+```mermaid
+flowchart LR
+    user([Student in a browser])
+    google[(Google: Gmail and Calendar)]
+    gemini[(Vertex AI: Gemini and embeddings)]
+
+    subgraph app [Fixture, Docker Compose]
+        frontend[frontend<br/>web app :8501]
+        classifier[classifier<br/>:8002]
+        drafter[drafter<br/>:8003]
+        api[api<br/>:8000]
+        chroma[(chromadb<br/>:8001)]
+        tracker[tracker<br/>:8004]
+        chat[chat<br/>:8005]
+        db[(fixture.db<br/>logins, rules, activity)]
+    end
+
+    user --> frontend
+    frontend <-->|read mail and calendar,<br/>create drafts, add approved events| google
+    frontend --> classifier
+    frontend --> drafter
+    frontend --> tracker
+    frontend --> chat
+    chat -->|demo search| api
+    frontend --> api
+    frontend --- db
+    drafter --> classifier
+    api --> chroma
+    classifier --> gemini
+    drafter --> gemini
+    api --> gemini
+    tracker --> gemini
+    chat --> gemini
+```
+
+| Component | Job | Owner |
+|---|---|---|
+| `frontend` | The only part that holds Google credentials. Signs users in, reads their mail and calendar, stores rules and logins (encrypted), runs the background check (auto-drafts and thread tracking), writes Gmail drafts, and adds meetings the user approved. | Dylan |
+| `classifier` | Labels one email in its thread: label, `needs_response`, one-line reason. Deployed on Cloud Run (MS3). | Dylan |
+| `drafter` | Drafts a reply to one email. Code computes the free times from the calendar and rules; Gemini writes the text; code checks it. It owns the rules format and stores nothing. | Dylan |
+| `tracker` | Says where each scheduling thread stands (waiting on you, waiting on them, time agreed, ...) and, when both sides agreed, returns an event checked against the user's full rules. Holds no Google credentials. | Dylan |
+| `chat` | Answers questions about the user's emails and schedule. Gemini picks tools; the tools (code) look things up and compute free times with the drafter's rules code; a grounding check rejects any date or time no tool result named. Holds no Google credentials, stores nothing. | Will |
+| `api` + `chromadb` | Search over each user's past messages (one ChromaDB collection per user, never mixed). | Dylan |
+| `generate` → `ingest` → `preprocess` → `rag` | The data pipeline: generate fictional threads with known answers, validate, clean and anonymize, then embed into ChromaDB. Versioned with DVC. | Will (`rag`: Dylan) |
+| `experiments/classifier_tuning` | Scores classifier prompt and rule changes on the generated data, tracked in W&B; runs on Vertex AI. | Will |
+
+## Technical architecture
+
+- **Language and services:** Python 3.12. Each service is a FastAPI app (or a one-shot job) with
+  its own `pyproject.toml`, `uv.lock` and `Dockerfile`. Services talk over HTTP and JSON only and
+  never import each other's code, so each can be deployed or replaced on its own.
+- **Web app:** server-rendered Jinja templates and plain CSS, no JavaScript framework. A little
+  plain JavaScript (`static/draft.js` for the draft tab, `static/chat.js`, `static/tracking.js`)
+  handles drafting, the chat and loading states.
+- **Models:** Gemini on Vertex AI (classifier, drafter, tracker, chat) and `gemini-embedding-001`
+  (search). Calls use Google application-default credentials: no API keys in the repo.
+- **Storage:** SQLite (`data/fixture.db`) for logins (encrypted with Fernet), rules, label cache and
+  auto-draft activity. ChromaDB for vectors. DVC with a GCS bucket for datasets.
+- **Cloud:** Cloud Run (classifier), Cloud Logging and Monitoring, Vertex AI custom jobs and
+  pipelines, Secret Manager (W&B key).
+- **Patterns:**
+  - **Model proposes, code decides.** The model never chooses a time; code computes free slots,
+    and a checker rejects any draft that offers a time outside them. A failed draft is retried
+    once, then turned into "needs your attention", never shown unchecked.
+  - **Read-only by default.** The only Google writes are Fixture's own Gmail drafts (from the
+    background check or "Draft reply in Gmail"; deleted only if untouched) and one calendar event per thread after the user approves it. Each
+    has exactly one writer module (`gmail_writer.py`, `calendar_writer.py`), and tests fail if any
+    other file sends email or changes events.
+  - **Privacy in logs.** Services log counts, ids, statuses and timing, never email text.
+  - **Graceful fallback.** If the classifier is down the dashboard uses keyword tags; if the
+    drafter is down the page says so and the background check retries.
+
+### The chat: tools and the grounding check
+
+The chat service (`src/chat`) applies the same rule to questions. Gemini may call tools, but only
+the ones the mode allows: in demo mode `search_emails` over one fake mailbox (through the api's
+`POST /search`); for a signed-in user also `list_events`, `find_free_times` and
+`scheduling_threads`, all over data the web app sends with the request. The tools are plain code:
+free times come from identical copies of the drafter's rules code, so the chat never calls a time
+free that the drafter wouldn't offer, and every date and time in a tool result is written by code.
+At most 4 tool rounds per question. Before a reply goes back, a **grounding check** in code finds
+every date, clock time and weekday it names and requires each one to appear in a tool result, the
+user's own messages or the current time, and a weekday written next to a date to match it. A
+failing reply gets one retry with the problems listed; if it still fails, code writes a plain reply
+from the tool results and marks it `grounded: false`. The `sources` under a reply come only from
+tool results. Details: [`src/chat/README.md`](../src/chat/README.md).
+
+## Data flow
+
+Two flows: the search pipeline over fake data, and live email for a signed-in user.
+
+**Search pipeline** (one-shot jobs over the fictional corpus, versioned with DVC):
+
+```mermaid
+flowchart TB
+    gen[generate<br/>fictional threads with true labels] --> src[(data/source)]
+    src --> ingest[ingest<br/>validate and dedup] --> raw[(data/raw/threads.jsonl)]
+    raw --> pre[preprocess<br/>clean, anonymize, one row per message] --> proc[(data/processed/messages.jsonl)]
+    proc --> rag[rag<br/>chunk and embed with Vertex AI] --> chroma[(ChromaDB<br/>one collection per user)]
+    chroma --> api[api<br/>POST /search, one user only] --> searchpage[frontend /search]
+```
+
+**Live email** (a signed-in user's real Gmail and Calendar; nothing here is stored except labels,
+rules and outcomes in `fixture.db`):
+
+```mermaid
+flowchart LR
+    gmail[(Gmail inbox)] --> fe[frontend]
+    cal[(Calendar free/busy)] --> fe
+    rules[(rules in fixture.db)] --> fe
+    fe -->|email + thread| cls[classifier]
+    cls -->|label, needs_response| fe
+    fe -->|thread, busy times, rules| dr[drafter]
+    dr -->|checked draft or reason| fe
+    fe -->|create draft| drafts[(Gmail drafts)]
+    fe -->|thread, busy times, rules| tr[tracker]
+    tr -->|stage, checked event| fe
+    fe -->|after the user approves| calw[(Calendar event)]
+```
+
+## Sequence: a new email gets a checked reply in Gmail drafts
+
+The main flow. It runs in the web app's background check every 3 minutes for each signed-in user
+with Gmail drafts turned on.
+
+```mermaid
+sequenceDiagram
+    participant W as frontend (background check)
+    participant G as Gmail / Calendar
+    participant C as classifier
+    participant D as drafter
+    participant M as Gemini
+
+    W->>G: list inbox emails since auto-drafting was turned on
+    W->>W: claim the email in fixture.db (handled once, ever)
+    W->>C: POST /classify (email + thread)
+    C->>M: label this email
+    C-->>W: label, needs_response, reason
+    alt no reply needed, or the thread already has a draft
+        W->>W: record "skipped" or "needs your attention"
+    else needs a reply
+        W->>G: free/busy for the user's horizon, event titles
+        W->>D: POST /draft (thread, busy times, rules)
+        D->>D: compute free slots from rules and calendar
+        alt no free time
+            D-->>W: no_free_time + events the user could move
+        else
+            D->>M: write a reply offering these slots
+            D->>D: check every time in the draft against the slots
+            D-->>W: checked draft (or the failed checks)
+        end
+        W->>G: create a Gmail draft (only if every check passed)
+        W->>W: record the outcome and the rules version
+    end
+```
+
+## API contract summary
+
+Every service also serves interactive OpenAPI docs at `/docs` (for example
+http://localhost:8003/docs). Full request and response shapes: the README's
+[Data contract](../README.md#data-contract) and each service's README.
+
+| Service | Method and path | Request | Response |
+|---|---|---|---|
+| api | `GET /health` | | `{"status": "ok"}` |
+| api | `GET /users` | | indexed demo users with message counts |
+| api | `POST /search` | `user_id`, `query`, `k`, optional `label` | ranked messages from that user only |
+| classifier | `GET /health` | | status, model, rules version |
+| classifier | `POST /classify` | one email and its thread | `label`, `needs_response`, `reason` |
+| drafter | `GET /health` | | status, models, default rules version |
+| drafter | `POST /draft` | thread, user, busy times, events, past emails, rules | `status` (`drafted`, `no_free_time`, `no_reply_needed`, `error`), draft text, offered times, checks |
+| drafter | `GET /rules/defaults` | | default rules, limits and tiers for the settings page |
+| drafter | `POST /rules/validate` | a user's rules | `valid`, field errors, canonical rules |
+| tracker | `GET /health` | | status, model |
+| tracker | `POST /track` | thread, busy times (with titles), user, rules | stage, next step, checked event when a time was agreed |
+| chat | `GET /health` | | status, model |
+| chat | `POST /chat` | mode, conversation, now, user; demo: a mailbox; account: events, rules, threads, recent emails | `reply`, `sources` (from tool results only), `tools_used`, `grounded` |
+| frontend | `GET /`, `/settings`, `/chat`, `/about`, `/draft/<thread>/<email>` | | HTML pages (`/search` redirects to `/chat`) |
+| frontend | `POST /api/draft-reply` | `message_id`, `thread_id` | the drafter's answer as JSON (sign-in required) |
+| frontend | `POST /api/draft-reply/save` | `message_id`, `thread_id`, `text` | puts the panel's reply into Gmail drafts in the thread; never a second draft (sign-in and the drafts permission required) |
+| frontend | review and approve routes for tracked threads | thread id | the event to review; approving adds it to the calendar (sign-in required) |
+
+## Code organization
+
+```
+src/                 one folder per service; each is a uv project with its own Dockerfile and tests
+  frontend/          the web app (UI, Google access, storage, background check)
+  api/ classifier/ drafter/ tracker/ chat/    backend services (HTTP + JSON)
+  generate/ ingest/ preprocess/ rag/ pipeline/    data science: data generation and the data pipeline
+experiments/         one-off experiments and tuning runs, each its own uv project
+tests/system/        system tests against the running Docker Compose stack
+docs/                design (this page), testing, data notes, mockups, evidence
+data/ samples/       DVC-tracked datasets; small fake samples safe to commit
+.github/workflows/   CI (see testing.md)
+```
+
+Frontend, backend and data science code are separate folders and separate containers. Shared logic
+is copied, not imported (for example `embeddings.py` in `rag` and `api`), and a test in each copy
+fails if the copies drift apart.

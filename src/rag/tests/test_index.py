@@ -137,7 +137,7 @@ def test_user_without_messages_gets_an_empty_collection(chroma_client, fake_ef, 
 def test_long_message_is_stored_as_several_chunks(chroma_client, fake_ef, data_dir):
     users = [{"user_id": "user_01", "name": "Priya Shah"}]
     write_pipeline_data(data_dir, [make_message(body=long_body(2000))], users)  # well over CHUNK_MAX_CHARS
-    sizes = index(chroma_client, fake_ef, data_dir)
+    index(chroma_client, fake_ef, data_dir)
 
     stored = chroma_client.get_collection("messages_user_01").get(where={"chunk_type": "message"}, include=["metadatas"])
     assert len(stored["ids"]) > 1

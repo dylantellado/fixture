@@ -1,0 +1,16 @@
+# Coverage settings for CI (`pytest --cov=. --cov-config=../../.coveragerc` from a service folder).
+# Count the code we ship, not the tests or one-off scripts that call real models by hand.
+[run]
+omit =
+    test_*.py
+    */test_*.py
+    tests/*
+    conftest.py
+    run_scenarios.py
+    .venv/*
+
+[report]
+# MS4 requires at least 50% on API and backend code; every service is well above it today.
+fail_under = 50
+show_missing = false
+skip_empty = true

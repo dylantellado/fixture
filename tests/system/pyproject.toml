@@ -1,0 +1,12 @@
+[project]
+name = "system-tests"
+version = "0.1.0"
+description = "System tests: check the running Docker Compose stack over HTTP"
+requires-python = ">=3.12"
+dependencies = [
+    "httpx>=0.28.1",
+    "pytest>=9.2.0",
+]
+
+[tool.uv]
+package = false
