@@ -5,9 +5,10 @@ The credentials (access token, refresh token, and so on) are encrypted
 before they're written, because anyone holding them can read that
 person's email and calendar.
 
-This file has no web-specific code, so a future background process can
-create its own CredentialStore with the same database path and key and
-act on a user's behalf.
+This file has no web-specific code: the background auto-drafter
+(auto_drafts.py) uses the same store to act on each user's behalf. Logins are
+saved with the scopes Google actually granted (main.callback), so
+creds.scopes tells whether the user allowed Gmail drafts.
 
 Usage:
     store = CredentialStore(Path("data/fixture.db"), key)
@@ -106,6 +107,11 @@ class CredentialStore:
         if row is None:
             return None
         return {"email": email, "name": row[0] or email, "picture": row[1]}
+
+    def emails(self) -> list[str]:
+        """Every user with a stored login (the background auto-drafter checks each)."""
+        with self._connect() as db:
+            return [row[0] for row in db.execute("SELECT email FROM users ORDER BY email")]
 
     def delete(self, email: str) -> None:
         """Remove a user's stored credentials (does nothing if not found)."""

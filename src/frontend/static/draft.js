@@ -3,7 +3,10 @@
 // Clicking the button asks the web app (POST /api/draft-reply) to gather the thread, your
 // free/busy times and past emails with the sender, and to ask the drafter service for a
 // reply. The answer is shown under the email: the draft with Copy and Regenerate, the times
-// it offers, the checks it passed and the past emails it used.
+// it offers, the checks it passed and the past emails it used. When no free time fits the
+// user's rules, it lists calendar events the user could move themselves (Flexible first,
+// then Protected ones marked as needing approval) and the times each move would open.
+// Fixture never moves an event: it only suggests.
 //
 // Everything is built with textContent, never innerHTML, so email text can't add markup.
 // Nothing is stored: reloading the page drops the draft.
@@ -125,6 +128,30 @@
     return box;
   }
 
+  const TIER_NAMES = {fixed: "Fixed", protected: "Protected", flexible: "Flexible"};
+
+  // Events the user could move to make room (no_free_time only). Titles come from the user's
+  // own calendar; they're set with textContent like everything else.
+  function moveSuggestions(suggestions) {
+    if (!suggestions || !suggestions.length) return [];
+    const items = suggestions.map((s) => {
+      const li = el("li", "move");
+      const head = el("div", "move-head");
+      head.append(el("span", `tier-name tier-${s.tier}`, TIER_NAMES[s.tier] || s.tier),
+        el("strong", "", s.title || "(busy)"), el("span", "muted", s.label));
+      li.append(head);
+      if (s.needs_approval) {
+        li.append(el("p", "move-note", "Protected: move it only if you're sure. Fixture won't offer these times unless you do."));
+      }
+      if (s.opens.length) {
+        li.append(el("p", "move-opens", `Moving it would free: ${s.opens.map((t) => t.label).join(" · ")}`));
+      }
+      return li;
+    });
+    return [el("p", "muted", "If you move one of these events yourself, Fixture can offer the times it frees:"),
+      list(items, "move-list")];
+  }
+
   function renderMessage(title, text, extra, retry) {
     const box = el("div", "draft-result draft-message");
     box.append(el("strong", "", title), el("p", "", text), ...extra);
@@ -147,7 +174,8 @@
           warnings, null);
       case "no_free_time":
         return renderMessage("No free time",
-          "None of your free time in the next two weeks fits your rules, so Fixture didn't draft a reply.", warnings, null);
+          "None of your free time fits your rules, so Fixture didn't draft a reply. Busy events are never offered.",
+          [...warnings, ...moveSuggestions(data.move_suggestions)], null);
       case "error": {
         const failed = (data.checks || []).filter((c) => !c.passed);
         const extra = [...warnings];

@@ -1,0 +1,136 @@
+{% extends "base.html" %}
+{% block title %}Settings · Fixture{% endblock %}
+{% block body %}
+{% include "_nav.html" %}
+
+<main class="dashboard settings">
+  <section class="intro">
+    <h1>Settings</h1>
+    <p class="muted">Every reply Fixture drafts follows your rules. They're checked in code before a draft is shown or put in Gmail, and a busy calendar event is never offered, whatever its tier.</p>
+  </section>
+
+  {% if notice %}<p class="notice" role="status">{{ notice }}</p>{% endif %}
+  {% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
+
+  {# --- Gmail drafts: the auto-draft switch --- #}
+  <section class="card settings-card" id="gmail-drafts">
+    <header class="card-head">
+      <h2>Gmail drafts</h2>
+      {% if not auto.can_draft %}<span class="status status-error"><span class="dot"></span>Not allowed yet</span>
+      {% elif auto.active and auto.app_on %}<span class="status status-ok"><span class="dot"></span>On</span>
+      {% else %}<span class="status status-muted"><span class="dot"></span>Paused</span>{% endif %}
+    </header>
+    <div class="settings-body">
+      {% if not auto.can_draft %}
+      <p>Fixture can put a checked reply in your Gmail drafts for each new email that needs one, ready for you to review and send. It needs Google's permission to manage drafts.</p>
+      <p class="settings-actions"><a class="btn-primary btn-small" href="/auth/login">Allow Gmail drafts</a></p>
+      <p class="muted small">Google calls this permission "Manage drafts and send emails". It's the narrowest one that can create drafts; Fixture only creates drafts and never sends email.</p>
+      {% else %}
+      <form method="post" action="/settings/auto-draft" class="switch-row">
+        <div>
+          <strong>Draft replies in Gmail automatically</strong>
+          <p class="muted small">
+            {% if not auto.app_on %}Turned off for this copy of the app (AUTO_DRAFT=off in .env).
+            {% elif auto.active %}Turned on {{ auto.since | ago }}. Fixture drafts replies only to email that arrives while this is on, never to older email.
+            {% else %}Paused. Turning it on drafts replies to email that arrives from then on; email from while it was paused is skipped.{% endif %}
+          </p>
+        </div>
+        <input type="hidden" name="enabled" value="{{ 'off' if auto.enabled else 'on' }}">
+        <button type="submit" class="btn-ghost">{{ "Pause" if auto.enabled else "Turn on" }}</button>
+      </form>
+      {% endif %}
+    </div>
+  </section>
+
+  {% if form %}
+  {% set limits = defaults.limits %}
+  <form method="post" action="/settings" class="rules-form" novalidate>
+    {# The drafter checks the rules; every message below comes from it. #}
+    {% if errors %}
+    <div class="alert" role="alert">
+      <strong>Your rules weren't saved.</strong>
+      <ul>{% for e in errors %}<li>{{ e.message }}</li>{% endfor %}</ul>
+    </div>
+    {% endif %}
+
+    <section class="card settings-card">
+      <header class="card-head"><h2>Days and hours</h2></header>
+      <p class="settings-help">Meetings only on the checked days, inside that day's hours, in your Google Calendar's time zone. An end time of 12:00 AM means midnight.</p>
+      {% for m in field_errors.get("days", []) %}<p class="settings-help"><span class="field-error">{{ m }}</span></p>{% endfor %}
+      <table class="days">
+        {% for d in form.days %}
+        <tr class="{{ 'has-error' if field_errors.get(d.key) }}">
+          <th scope="row"><label><input type="checkbox" name="{{ d.key }}_on" value="1" {% if d.on %}checked{% endif %}> {{ d.name }}</label></th>
+          <td><input type="time" name="{{ d.key }}_start" value="{{ d.start }}" aria-label="{{ d.name }} start"></td>
+          <td class="muted">to</td>
+          <td><input type="time" name="{{ d.key }}_end" value="{{ d.end }}" aria-label="{{ d.name }} end"></td>
+          <td>{% for m in field_errors.get(d.key, []) %}<span class="field-error">{{ m }}</span>{% endfor %}</td>
+        </tr>
+        {% endfor %}
+      </table>
+    </section>
+
+    <section class="card settings-card">
+      <header class="card-head"><h2>Buffers and notice</h2></header>
+      <div class="fields">
+        {% for name, help, step in [
+            ("buffer_minutes", "Kept free before and after Fixed and Protected events (none around Flexible ones).", "5"),
+            ("min_notice_hours", "The earliest time Fixture offers, counted from now.", "0.5"),
+            ("horizon_days", "Fixture offers times up to this many days ahead.", "1"),
+            ("default_meeting_minutes", "Used when the email doesn't say how long the meeting is.", "5")] %}
+        <label class="field {{ 'has-error' if field_errors.get(name) }}">
+          <span class="field-label">{{ limits[name].label }}</span>
+          <span class="field-input">
+            <input type="number" name="{{ name }}" value="{{ form[name] }}" min="{{ limits[name].min }}" max="{{ limits[name].max }}" step="{{ step }}">
+            <span class="muted">{{ limits[name].unit }}</span>
+          </span>
+          <span class="field-help">{{ help }} {{ limits[name].min }} to {{ limits[name].max }} {{ limits[name].unit }}.</span>
+          {% for m in field_errors.get(name, []) %}<span class="field-error">{{ m }}</span>{% endfor %}
+        </label>
+        {% endfor %}
+      </div>
+    </section>
+
+    <section class="card settings-card">
+      <header class="card-head"><h2>Event tiers</h2></header>
+      <p class="settings-help">Decide how Fixture treats the events already on your calendar. No tier is ever offered or booked over, and your calendar is never changed: tiers decide the buffer around an event and whether Fixture suggests moving it when nothing is free.</p>
+      {% for m in field_errors.get("tiers", []) %}<p class="settings-help"><span class="field-error">{{ m }}</span></p>{% endfor %}
+      <div class="tiers">
+        {% for tier, title, what, example in [
+            ("fixed", "Fixed", "Never moved, never booked over. Buffer around it. Never suggested for moving.", "practice, exam, class"),
+            ("protected", "Protected", "Never booked over without your approval. Buffer around it. Suggested only if moving Flexible events frees nothing, and marked as needing your approval.", "office hours, advising"),
+            ("flexible", "Flexible", "Never booked over, but no buffer: meetings can be back to back with it. When nothing is free, Fixture suggests moving it first and shows the times that would open.", "gym, study block, lunch")] %}
+        <label class="tier {{ 'has-error' if field_errors.get(tier) }}">
+          <span class="tier-name tier-{{ tier }}">{{ title }}</span>
+          <span class="field-help">{{ what }}</span>
+          <textarea name="{{ tier }}_keywords" rows="2" placeholder="e.g. {{ example }}">{{ form.keywords[tier] }}</textarea>
+          {% for m in field_errors.get(tier, []) %}<span class="field-error">{{ m }}</span>{% endfor %}
+        </label>
+        {% endfor %}
+      </div>
+      <label class="field default-tier {{ 'has-error' if field_errors.get('default_tier') }}">
+        <span class="field-label">Events that match no keyword</span>
+        <select name="default_tier">
+          {% for tier in defaults.tiers %}<option value="{{ tier }}" {% if form.default_tier == tier %}selected{% endif %}>{{ tier | capitalize }}</option>{% endfor %}
+        </select>
+        {% for m in field_errors.get("default_tier", []) %}<span class="field-error">{{ m }}</span>{% endfor %}
+      </label>
+      <p class="settings-help">Keywords are separated by commas and match whole words or phrases in event titles, in any case: "practice" matches "Soccer Practice" but not "practices". If a title matches more than one tier, the strictest wins. Calendars shared with you as free/busy only have no titles, so their events get the default tier. Titles are only used to pick a tier: they're never sent to Gemini or saved.</p>
+    </section>
+
+    <div class="settings-actions">
+      <button type="submit" class="btn-primary">Save rules</button>
+      <span class="muted small">
+        {% if saved %}Your rules (version {{ saved.rules_version }}), saved {{ saved.updated_at | ago }}.
+        {% else %}You're using Fixture's default rules (version {{ defaults.rules_version }}): {{ defaults.description }}.{% endif %}
+      </span>
+    </div>
+  </form>
+  {% if saved %}
+  <form method="post" action="/settings/reset" class="settings-actions">
+    <button type="submit" class="btn-ghost">Reset to defaults</button>
+  </form>
+  {% endif %}
+  {% endif %}
+</main>
+{% endblock %}

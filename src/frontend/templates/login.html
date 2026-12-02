@@ -8,7 +8,7 @@
       <span>Fixture</span>
     </div>
     <h1>Scheduling that runs itself.</h1>
-    <p class="muted">Connect your Google account to check that Fixture can read your calendar and inbox.</p>
+    <p class="muted">Connect your Google account so Fixture can read your calendar and inbox, and draft replies you send yourself.</p>
 
     {% if error %}
     <p class="alert" role="alert">{{ error }}</p>
@@ -25,8 +25,9 @@
     </a>
 
     <ul class="perms">
-      <li>Read-only access to Google Calendar and Gmail</li>
-      <li>Fixture never changes anything from this page</li>
+      <li>Reads your Google Calendar and Gmail</li>
+      <li>Optional: puts checked replies in your Gmail drafts for you to review</li>
+      <li>Never sends email or changes your calendar</li>
       <li>Only approved test accounts can sign in for now</li>
     </ul>
 

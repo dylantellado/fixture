@@ -1,7 +1,15 @@
-"""Fixture demo web app: sign in with Google, then see your calendar and inbox,
-with each recent email labeled by the classifier service (Gemini). Emails that
-need a response get a "Draft reply" button (POST /api/draft-reply), which asks
-the drafter service for a calendar-aware reply; nothing is sent or saved.
+"""Fixture web app: sign in with Google, then see your calendar and inbox, with
+each recent email labeled by the classifier service (Gemini). Emails that need a
+response get a "Draft reply" button (POST /api/draft-reply), which asks the
+drafter service for a calendar-aware reply shown in the browser.
+
+With the Gmail draft permission (gmail.compose), a background check
+(auto_drafts.py) stages a checked reply in Gmail drafts for each new email that
+needs one. Fixture never sends email. The dashboard shows what it did and what
+needs your attention. /settings is the rules checklist (days and hours, buffers,
+notice, event tiers): saved per user here, validated by the drafter, and sent
+with every draft request.
+
 The /search page searches fake demo mailboxes through the Fixture API, and /about
 explains the pipeline with live status. Neither needs sign-in.
 
@@ -9,12 +17,16 @@ Run from src/frontend with:
     uv run uvicorn main:app --port 8501 --reload
 """
 
+import json
 import logging
 import os
+import re
 import sys
+from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Form, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -28,12 +40,16 @@ from pydantic import BaseModel, Field
 from starlette.middleware.sessions import SessionMiddleware
 
 import api_client
+import auto_drafts
 import draft_inputs
 import drafter_client
 import google_data
 import live_labels
+import settings_form
+from activity_store import ActivityStore
 from classification_cache import ClassificationCache
 from credential_store import CredentialStore
+from user_settings import UserSettings
 
 # This file lives in src/frontend/, so the repo root is three levels up.
 # In Docker the file is /app/main.py and this resolves to "/" (parents[2]
@@ -74,14 +90,23 @@ os.environ.setdefault("OAUTHLIB_INSECURE_TRANSPORT", "1")
 # Google adds "openid" and reorders scopes in its reply; don't treat that as an error.
 os.environ.setdefault("OAUTHLIB_RELAX_TOKEN_SCOPE", "1")
 
-# Everything the web app asks permission for. All read-only.
+# Everything the web app asks permission for. All read-only, except gmail.compose:
+# create Gmail drafts (Google shows it as "Manage drafts and send emails"; there is
+# no drafts-only permission). Fixture never sends; see gmail_writer.py. It's optional:
+# without it the app works read-only and nothing is drafted in Gmail.
+REQUIRED_SCOPES = [
+    "https://www.googleapis.com/auth/calendar.readonly",
+    "https://www.googleapis.com/auth/gmail.readonly",
+]
 SCOPES = [
     "openid",
     "https://www.googleapis.com/auth/userinfo.email",
     "https://www.googleapis.com/auth/userinfo.profile",
-    "https://www.googleapis.com/auth/calendar.readonly",
-    "https://www.googleapis.com/auth/gmail.readonly",
+    *REQUIRED_SCOPES,
+    auto_drafts.DRAFT_SCOPE,
 ]
+# Turn the background auto-drafter off for this app (e.g. AUTO_DRAFT=off in .env; tests do).
+AUTO_DRAFT_ON = os.environ.get("AUTO_DRAFT", "on").strip().lower() not in {"off", "0", "false", "no"}
 
 # secrets/ and data/ at the repo root. Docker overrides both.
 SECRETS_DIR = Path(os.environ.get("SECRETS_DIR", REPO_ROOT / "secrets"))
@@ -95,7 +120,7 @@ APP_DIR = Path(__file__).resolve().parent
 ERRORS = {
     "cancelled": "Sign-in was cancelled.",
     "expired": "Your sign-in expired. Please try again.",
-    "scopes": "Fixture needs both Calendar and Gmail access. Please allow both.",
+    "scopes": "Fixture needs to read your Calendar and Gmail. Please allow both.",
 }
 
 # Friendly messages for the search page. Never show a stack trace.
@@ -133,8 +158,23 @@ except ValueError:
     sys.exit("TOKEN_ENCRYPTION_KEY is not a valid key. Generate a new one (see .env.example).")
 # Gemini's labels for real emails, by account and Gmail message id (no email text), in the same file.
 label_cache = ClassificationCache(DATA_DIR / "fixture.db")
+# Each user's rules and auto-draft switch, and what the auto-drafter did (ids and statuses only).
+user_settings = UserSettings(DATA_DIR / "fixture.db")
+activity = ActivityStore(DATA_DIR / "fixture.db")
+stores = auto_drafts.Stores(credentials=store, settings=user_settings, activity=activity, labels=label_cache)
+watcher = auto_drafts.Watcher(stores)
 
-app = FastAPI(title="Fixture")
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Start the background auto-drafter with the app, and stop it when the app stops."""
+    if AUTO_DRAFT_ON:
+        watcher.start()
+    yield
+    watcher.stop()
+
+
+app = FastAPI(title="Fixture", lifespan=lifespan)
 # The signed browser cookie holds only the user's email; Google tokens stay in the database.
 app.add_middleware(SessionMiddleware, secret_key=SESSION_SECRET, same_site="lax")
 app.mount("/static", StaticFiles(directory=APP_DIR / "static"), name="static")
@@ -163,6 +203,7 @@ def current_credentials(request: Request) -> Credentials | None:
         except RefreshError:
             # Access was revoked or the login expired (Testing mode: ~7 days).
             store.delete(email)
+            user_settings.signed_out(email)
             return None
         store.save(email, creds)
 
@@ -207,8 +248,83 @@ def home(request: Request):
             "user": store.load_profile(request.session["email"]),
             "calendar": calendar,
             "inbox": inbox,
+            "auto": auto_draft_summary(creds, request.session["email"], inbox["items"]),
+            "notice": NOTICES.get(request.query_params.get("notice", "")),
         },
     )
+
+
+# Short codes passed as ?notice=... after a dashboard or settings action.
+NOTICES = {
+    "checking": "Checking your inbox now. Reload in a minute to see what Fixture did.",
+    "dismissed": "Dismissed.",
+    "auto_on": "Auto-drafting is on: Fixture will draft replies to new email from now on.",
+    "auto_off": "Auto-drafting is paused. Nothing new will be drafted in Gmail.",
+    "saved": "Your rules are saved. Every draft from now on follows them.",
+    "reset": "Your rules are back to the defaults.",
+}
+
+
+def ago(iso: str | None) -> str:
+    """'just now', '5 min ago', '3 h ago', '2 days ago' for a UTC ISO time."""
+    if not iso:
+        return ""
+    seconds = (datetime.now(timezone.utc) - datetime.fromisoformat(iso)).total_seconds()
+    if seconds < 60:
+        return "just now"
+    if seconds < 3600:
+        return f"{int(seconds // 60)} min ago"
+    if seconds < 86400:
+        return f"{int(seconds // 3600)} h ago"
+    days = int(seconds // 86400)
+    return f"{days} day{'s' if days != 1 else ''} ago"
+
+
+templates.env.filters["ago"] = ago
+
+
+def gmail_link(email: str, thread_id: str) -> str:
+    """Opens the thread in Gmail, in the right account if several are signed in."""
+    return f"https://mail.google.com/mail/?authuser={email}#all/{thread_id}"
+
+
+def auto_draft_summary(creds, email: str, inbox_items: list[dict]) -> dict:
+    """What the dashboard shows about auto-drafting: the switch, what needs attention, recent activity.
+
+    Rows hold only ids and statuses; senders and subjects are read live from Gmail
+    (most are already in the 20 recent emails).
+    """
+    state = user_settings.auto_draft(email)
+    attention = activity.with_status(email, ("needs_attention",), 20)
+    recent = activity.recent(email, 20)
+    known = {m["id"]: m for m in inbox_items}
+    missing = list({r["message_id"] for r in attention + recent} - set(known))[:25]
+    if missing:
+        try:
+            known.update(google_data.fetch_email_headers(creds, missing))
+        except HttpError:
+            pass
+
+    def shown(row: dict) -> dict:
+        email_info = known.get(row["message_id"], {})
+        return {**row, "sender": email_info.get("sender") or "(email no longer in your inbox)",
+                "subject": email_info.get("subject", ""), "when": ago(row["updated_at"]),
+                "gmail_url": gmail_link(email, row["thread_id"])}
+
+    drafted = {r["message_id"]: gmail_link(email, r["thread_id"]) for r in activity.with_status(email, ("drafted",))}
+    for item in inbox_items:
+        item["gmail_draft_url"] = drafted.get(item["id"])
+    counts = activity.counts_since(email, datetime.now(timezone.utc) - timedelta(days=1))
+    return {
+        "can_draft": auto_drafts.can_draft(creds),
+        "app_on": AUTO_DRAFT_ON,
+        "interval_minutes": max(1, auto_drafts.INTERVAL_SECONDS // 60),
+        **state,
+        "last_check": ago(state["last_check_at"]),
+        "attention": [shown(r) for r in attention],
+        "recent": [shown(r) for r in recent],
+        "counts": counts,
+    }
 
 
 @app.get("/search")
@@ -312,8 +428,10 @@ def draft_reply(request: Request, body: DraftReplyRequest):
     # load_profile falls back to the address when Google gave no name; don't sign a draft with it.
     name = profile.get("name") if profile.get("name") != email else ""
     user = {"name": name or "", "email": email}
+    user_rules = (user_settings.rules(email) or {}).get("rules")
     try:
-        return draft_inputs.draft_reply(creds, label_cache, user, body.message_id, body.thread_id, body.regenerate)
+        return draft_inputs.draft_reply(creds, label_cache, user, body.message_id, body.thread_id, body.regenerate,
+                                        user_rules)
     except LookupError:
         return JSONResponse({"error": DRAFT_ERRORS["not_found"]}, status_code=404)
     except HttpError as e:
@@ -346,17 +464,35 @@ def callback(request: Request):
 
     flow = make_flow(state=state, code_verifier=request.session["code_verifier"])
     flow.fetch_token(authorization_response=str(request.url))
-    creds = flow.credentials
+    creds, granted = with_granted_scopes(flow.credentials)
 
-    # Make sure the user ticked every permission box on Google's consent screen.
-    if not creds.has_scopes(SCOPES):
+    # Google lets people untick permissions. Reading Calendar and Gmail is required;
+    # Gmail drafts are optional (without them Fixture stays read-only).
+    if not set(REQUIRED_SCOPES) <= granted:
         return RedirectResponse("/?error=scopes")
 
     profile = google_data.fetch_profile(creds)
     store.save(profile["email"], creds, name=profile["name"], picture=profile["picture"])
+    # Granting Gmail drafts turns auto-drafting on, for email that arrives from now on.
+    user_settings.signed_in(profile["email"], auto_drafts.DRAFT_SCOPE in granted)
     request.session.clear()
     request.session["email"] = profile["email"]
     return RedirectResponse("/")
+
+
+def with_granted_scopes(creds: Credentials) -> tuple[Credentials, set[str]]:
+    """The login, set to the scopes Google actually granted (not the ones requested), and those scopes.
+
+    The library records the requested scopes; saving the granted ones means a
+    stored login says whether the user allowed Gmail drafts, and refreshing it
+    never asks for more than was granted.
+    """
+    granted = set(creds.granted_scopes or [])
+    if not granted:  # no list from Google: assume only the read-only permissions, never drafts
+        log.warning("sign-in: Google returned no granted scopes; assuming read-only")
+        granted = set(SCOPES) - {auto_drafts.DRAFT_SCOPE}
+    info = json.loads(creds.to_json()) | {"scopes": sorted(granted)}
+    return Credentials.from_authorized_user_info(info), granted
 
 
 @app.get("/auth/logout")
@@ -366,5 +502,99 @@ def logout(request: Request):
     if email:
         store.delete(email)
         label_cache.delete_account(email)
+        # Auto-drafting stops (no login); signing in again starts it fresh, for new email only.
+        # Rules and the activity log (ids only) are kept, so nothing is drafted twice.
+        user_settings.signed_out(email)
     request.session.clear()
     return RedirectResponse("/")
+
+
+# --- Settings: the rules checklist and the auto-draft switch --------------------------------
+
+SETTINGS_ERRORS = {
+    "drafter_down": "The drafter service isn't reachable, so Fixture can't load or check rules right now. "
+                    "Check that it's running (port 8003), then reload.",
+}
+
+
+def settings_page(request: Request, email: str, creds, submitted: dict | None = None,
+                  errors: list[dict] | None = None, status_code: int = 200):
+    """The settings page: the user's rules (or what they just submitted, with errors) and the switch."""
+    saved = user_settings.rules(email)
+    page = {**nav_context(request, "settings"), "saved": saved, "errors": errors or [],
+            "field_errors": settings_form.errors_by_field(errors or []), "error": None, "defaults": None,
+            "auto": {**user_settings.auto_draft(email), "can_draft": auto_drafts.can_draft(creds),
+                     "app_on": AUTO_DRAFT_ON},
+            "notice": NOTICES.get(request.query_params.get("notice", "")), "form": None}
+    try:
+        page["defaults"] = drafter_client.rules_defaults()
+    except drafter_client.DrafterUnavailable:
+        page["error"] = SETTINGS_ERRORS["drafter_down"]
+    if page["defaults"]:
+        rules = submitted or settings_form.effective(page["defaults"]["rules"], saved["rules"] if saved else None)
+        page["form"] = settings_form.form_values(rules)
+    return templates.TemplateResponse(request, "settings.html", page, status_code=status_code)
+
+
+@app.get("/settings")
+def settings(request: Request):
+    creds = current_credentials(request)
+    if not creds:
+        return RedirectResponse("/")
+    return settings_page(request, request.session["email"], creds)
+
+
+@app.post("/settings")
+async def save_settings(request: Request):
+    """Validate the submitted rules with the drafter; save its canonical form only if valid."""
+    creds = current_credentials(request)
+    if not creds:
+        return RedirectResponse("/", status_code=303)
+    email = request.session["email"]
+    submitted = settings_form.rules_from_form(await request.form())
+    try:
+        result = drafter_client.validate_rules(submitted)
+    except drafter_client.DrafterUnavailable:
+        return settings_page(request, email, creds, submitted, [], status_code=503)
+    if not result["valid"]:
+        return settings_page(request, email, creds, submitted, result["errors"], status_code=422)
+    user_settings.save_rules(email, result["rules"], result["rules_version"])
+    log.info("rules saved rules_version=%s", result["rules_version"])
+    return RedirectResponse("/settings?notice=saved", status_code=303)
+
+
+@app.post("/settings/reset")
+def reset_settings(request: Request):
+    email = request.session.get("email")
+    if email and current_credentials(request):
+        user_settings.delete_rules(email)
+    return RedirectResponse("/settings?notice=reset", status_code=303)
+
+
+@app.post("/settings/auto-draft")
+def set_auto_draft(request: Request, enabled: str = Form(...), back: str = Form("/settings")):
+    """The auto-draft switch. Turning it on drafts replies to email that arrives from now on."""
+    email = request.session.get("email")
+    if email and current_credentials(request):
+        on = enabled == "on"
+        user_settings.set_enabled(email, on)
+    page = back if back in ("/", "/settings") else "/settings"
+    return RedirectResponse(f"{page}?notice={'auto_on' if enabled == 'on' else 'auto_off'}", status_code=303)
+
+
+@app.post("/auto-drafts/check-now")
+def check_now(request: Request):
+    """Run this user's auto-draft check right away (instead of waiting for the next one)."""
+    email = request.session.get("email")
+    if email and current_credentials(request) and AUTO_DRAFT_ON:
+        watcher.check_now(email)
+    return RedirectResponse("/?notice=checking", status_code=303)
+
+
+@app.post("/auto-drafts/{message_id}/dismiss")
+def dismiss(request: Request, message_id: str):
+    """Take an email off the "Needs your attention" list."""
+    email = request.session.get("email")
+    if email and current_credentials(request) and re.fullmatch(GMAIL_ID, message_id):
+        activity.dismiss(email, message_id)
+    return RedirectResponse("/?notice=dismissed", status_code=303)

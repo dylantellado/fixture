@@ -47,9 +47,10 @@ def http_error(status=500):
 
 
 class FakeCalendar:
-    def __init__(self, calendars, freebusy, timezone="America/New_York"):
+    def __init__(self, calendars, freebusy, timezone="America/New_York", events=None):
         self.calendars_list, self.freebusy_result, self.timezone = calendars, freebusy, timezone
-        self.queries = []
+        self.event_pages = events or {}  # calendar id -> list of pages (each a list of events)
+        self.queries, self.event_queries = [], []
 
     def calendarList(self):
         return SimpleNamespace(list=lambda: Call({"items": self.calendars_list}))
@@ -62,6 +63,19 @@ class FakeCalendar:
             self.queries.append(body)
             return Call(self.freebusy_result)
         return SimpleNamespace(query=query)
+
+    def events(self):
+        def list_events(calendarId, pageToken=None, **kwargs):
+            self.event_queries.append({"calendarId": calendarId, "pageToken": pageToken, **kwargs})
+            pages = self.event_pages.get(calendarId, [[]])
+            if isinstance(pages, Exception):
+                return Call(pages)
+            page = int(pageToken or 0)
+            result = {"items": pages[page]}
+            if page + 1 < len(pages):
+                result["nextPageToken"] = str(page + 1)
+            return Call(result)
+        return SimpleNamespace(list=list_events)
 
 
 def test_calendar_context_reads_free_busy_of_checked_calendars(monkeypatch):
@@ -76,12 +90,23 @@ def test_calendar_context_reads_free_busy_of_checked_calendars(monkeypatch):
             "class@example.com": {"busy": [{"start": "2026-11-11T15:00:00Z", "end": "2026-11-11T16:15:00Z"}]},
             "shared@example.com": {"busy": [{"start": "2026-11-12T18:00:00Z", "end": "2026-11-12T19:00:00Z"}]},
             "broken@example.com": {"errors": [{"domain": "global", "reason": "notFound"}]},
-        }})
+        }},
+        events={"me@example.com": [[{"summary": "Soccer practice", "start": {"dateTime": "2026-11-10T14:00:00Z"},
+                                     "end": {"dateTime": "2026-11-10T15:00:00Z"}}]],
+                "class@example.com": http_error(403)})  # titles unreadable: its busy time still counts
     monkeypatch.setattr(google_data, "build", lambda *args, **kwargs: service)
     result = google_data.fetch_calendar_context("creds", days=14)
     assert result["timezone"] == "America/New_York"
-    assert [b["start"] for b in result["busy"]] == ["2026-11-10T14:00:00Z", "2026-11-11T15:00:00Z",
-                                                     "2026-11-12T18:00:00Z"]
+    # Each busy block carries a calendar label (its position), never the calendar's id.
+    assert result["busy"] == [{"start": "2026-11-10T14:00:00Z", "end": "2026-11-10T15:00:00Z", "calendar": "0"},
+                              {"start": "2026-11-11T15:00:00Z", "end": "2026-11-11T16:15:00Z", "calendar": "1"},
+                              {"start": "2026-11-12T18:00:00Z", "end": "2026-11-12T19:00:00Z", "calendar": "2"}]
+    assert result["events"] == [{"start": "2026-11-10T14:00:00Z", "end": "2026-11-10T15:00:00Z",
+                                 "title": "Soccer practice", "calendar": "0"}]
+    assert "example.com" not in json.dumps(result["busy"] + result["events"])
+    # Titles are read only where they can be: not from free/busy-only or unreadable calendars.
+    assert [q["calendarId"] for q in service.event_queries] == ["me@example.com", "class@example.com"]
+    assert "description" not in service.event_queries[0]["fields"]  # titles and times only
     assert result["unreadable"] == ["Broken"] and result["calendars"] == 3
     [query] = service.queries
     assert [item["id"] for item in query["items"]] == ["me@example.com", "class@example.com", "shared@example.com",
@@ -89,6 +114,45 @@ def test_calendar_context_reads_free_busy_of_checked_calendars(monkeypatch):
     assert query["timeMax"] == result["busy_until"]
     span = datetime.fromisoformat(query["timeMax"]) - datetime.fromisoformat(query["timeMin"])
     assert span.days == 14
+
+
+def test_busy_events_follow_free_busy_and_read_every_page():
+    service = FakeCalendar([], {}, events={"me@example.com": [
+        [{"summary": "Lunch", "start": {"dateTime": "2026-11-10T12:00:00-05:00"},
+          "end": {"dateTime": "2026-11-10T13:00:00-05:00"}}],
+        [{"summary": "Gym", "start": {"dateTime": "2026-11-11T07:00:00-05:00"},
+          "end": {"dateTime": "2026-11-11T08:00:00-05:00"}}],
+    ]})
+    found = google_data.fetch_busy_events(service, "me@example.com", datetime(2026, 11, 9), datetime(2026, 11, 20),
+                                          "America/New_York")
+    assert [e["title"] for e in found] == ["Lunch", "Gym"] and len(service.event_queries) == 2
+
+
+@pytest.mark.parametrize("event, expected", [
+    ({"summary": "Class", "start": {"dateTime": "2026-11-10T09:00:00-05:00"},
+      "end": {"dateTime": "2026-11-10T10:00:00-05:00"}},
+     {"start": "2026-11-10T09:00:00-05:00", "end": "2026-11-10T10:00:00-05:00", "title": "Class"}),
+    # All-day events run from local midnight to midnight (the end date is exclusive).
+    ({"summary": "Retreat", "start": {"date": "2026-11-10"}, "end": {"date": "2026-11-11"}},
+     {"start": "2026-11-10T00:00:00-05:00", "end": "2026-11-11T00:00:00-05:00", "title": "Retreat"}),
+    ({"start": {"dateTime": "2026-11-10T09:00:00Z"}, "end": {"dateTime": "2026-11-10T10:00:00Z"}},
+     {"start": "2026-11-10T09:00:00Z", "end": "2026-11-10T10:00:00Z", "title": ""}),
+    # Not busy, as in Calendar's free/busy:
+    ({"summary": "x", "status": "cancelled", "start": {"dateTime": "a"}, "end": {"dateTime": "b"}}, None),
+    ({"summary": "x", "transparency": "transparent", "start": {"dateTime": "a"}, "end": {"dateTime": "b"}}, None),
+    ({"summary": "x", "eventType": "workingLocation", "start": {"date": "2026-11-10"}, "end": {"date": "2026-11-11"}},
+     None),
+    ({"summary": "x", "attendees": [{"self": True, "responseStatus": "declined"}], "start": {"dateTime": "a"},
+      "end": {"dateTime": "b"}}, None),
+    ({"summary": "x", "start": {}, "end": {}}, None),
+])
+def test_busy_event(event, expected):
+    assert google_data.busy_event(event, "America/New_York") == expected
+
+
+def test_long_titles_are_cut():
+    event = {"summary": "x" * 500, "start": {"dateTime": "a"}, "end": {"dateTime": "b"}}
+    assert len(google_data.busy_event(event, "UTC")["title"]) == google_data.MAX_TITLE_CHARS
 
 
 # --- Gmail: past messages with the sender --------------------------------------------
@@ -161,10 +225,15 @@ def google(monkeypatch):
         thread_message("m3", "Great, what works for you?"),
     ]
     monkeypatch.setattr(google_data, "fetch_thread", lambda creds, thread_id: [dict(m) for m in thread])
-    monkeypatch.setattr(google_data, "fetch_calendar_context", lambda creds, days: {
-        "busy": [{"start": "2026-11-10T14:00:00Z", "end": "2026-11-10T15:00:00Z"}],
-        "busy_from": "2026-11-09T15:00:00+00:00", "busy_until": "2026-11-23T15:00:00+00:00",
-        "timezone": "America/Chicago", "calendars": 2, "unreadable": []})
+    def calendar_context(creds, days):
+        sent["days_read"] = days
+        return {"busy": [{"start": "2026-11-10T14:00:00Z", "end": "2026-11-10T15:00:00Z", "calendar": "0"}],
+                "events": [{"start": "2026-11-10T14:00:00Z", "end": "2026-11-10T15:00:00Z", "title": "Practice",
+                            "calendar": "0"}],
+                "busy_from": "2026-11-09T15:00:00+00:00", "busy_until": "2026-11-23T15:00:00+00:00",
+                "timezone": "America/Chicago", "calendars": 2, "unreadable": []}
+
+    monkeypatch.setattr(google_data, "fetch_calendar_context", calendar_context)
     monkeypatch.setattr(google_data, "fetch_past_messages", lambda creds, address, thread_id: [
         {**thread_message("p1", "I prefer mornings.\n\nOn Mon, Sam wrote:\n> hi"), "thread_id": "t9",
          "subject": "Info session", "date": "Tue, 20 Oct 2026 16:05:00 -0400"}])
@@ -199,8 +268,12 @@ def test_draft_inputs_are_gathered_and_cleaned(google, cache):
     assert "617" not in google["thread"][0]["body"] and "Recruiter" not in google["thread"][0]["body"]
     assert google["thread"][1]["body"] == "Sure!" and google["thread"][1]["from_user"] is True
     assert google["user"] == {"name": "Sam Rivera", "email": USER, "timezone": "America/Chicago"}
-    assert google["busy"] == [{"start": "2026-11-10T14:00:00Z", "end": "2026-11-10T15:00:00Z"}]
+    assert google["busy"] == [{"start": "2026-11-10T14:00:00Z", "end": "2026-11-10T15:00:00Z", "calendar": "0"}]
+    assert google["events"] == [{"start": "2026-11-10T14:00:00Z", "end": "2026-11-10T15:00:00Z",
+                                 "title": "Practice", "calendar": "0"}]
     assert google["busy_until"] == "2026-11-23T15:00:00+00:00"
+    assert "rules" not in google  # no saved rules: the drafter's defaults
+    assert google["days_read"] == 14  # the defaults' horizon (drafter_client.rules_defaults is faked below)
     assert google["past_messages"] == [{"id": "p1", "thread_id": "t9", "from": "Jordan Lee <jordan@example.com>",
                                         "to": USER, "date": "Tue, 20 Oct 2026 16:05:00 -0400",
                                         "subject": "Info session", "body": "I prefer mornings.", "from_user": False}]
@@ -212,6 +285,12 @@ def test_draft_inputs_are_gathered_and_cleaned(google, cache):
     assert result["timezone"] == "America/Chicago" and result["warnings"] == ["from the drafter"]
 
 
+def test_saved_rules_go_with_the_request_and_set_how_far_ahead_to_read(google, cache):
+    rules = {"horizon_days": 5, "buffer_minutes": 0}
+    draft_inputs.draft_reply("creds", cache, {"name": "", "email": USER}, "m3", "thread-1", user_rules=rules)
+    assert google["rules"] == rules and google["days_read"] == 5
+
+
 def test_without_a_current_cached_label_the_drafter_classifies(google, cache):
     cache.save(USER, "m3", {"label": "none", "needs_response": False, "reason": "x", "model": "m",
                             "rules_version": "1.4"})  # old rules: ignored
@@ -221,7 +300,7 @@ def test_without_a_current_cached_label_the_drafter_classifies(google, cache):
 
 def test_older_email_and_unreadable_calendars_add_warnings(google, cache, monkeypatch):
     monkeypatch.setattr(google_data, "fetch_calendar_context", lambda creds, days: {
-        "busy": [], "busy_from": "", "busy_until": "2026-11-23T15:00:00+00:00", "timezone": "UTC",
+        "busy": [], "events": [], "busy_from": "", "busy_until": "2026-11-23T15:00:00+00:00", "timezone": "UTC",
         "calendars": 1, "unreadable": ["Team"]})
     result = draft_inputs.draft_reply("creds", cache, {"name": "", "email": USER}, "m1", "thread-1")
     assert google["target_index"] == 0 and len(google["thread"]) == 1  # up to the email that was opened
@@ -255,6 +334,15 @@ def test_route_returns_the_drafters_answer(google, browser):
     body = response.json()
     assert body["status"] == "drafted" and body["context_used"][0]["subject"] == "Info session"
     assert google["user"]["name"] == "Sam Rivera"
+
+
+def test_route_sends_the_users_saved_rules(google, browser):
+    main.user_settings.save_rules(USER, {"buffer_minutes": 0, "horizon_days": 7}, "2.0+abcd1234")
+    try:
+        browser.post("/api/draft-reply", json={"message_id": "m3", "thread_id": "thread-1"})
+    finally:
+        main.user_settings.delete_rules(USER)
+    assert google["rules"] == {"buffer_minutes": 0, "horizon_days": 7} and google["days_read"] == 7
 
 
 def test_route_needs_sign_in(monkeypatch):
@@ -299,7 +387,8 @@ def test_drafts_are_not_stored_or_logged(google, browser, caplog, monkeypatch):
     assert "draft message_id=m3 status=drafted" in caplog.text
     with sqlite3.connect(main.DATA_DIR / "fixture.db") as db:  # ...and the database doesn't
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")]
-        assert sorted(tables) == ["classifications", "users"]
+        # Fixture's own tables: none can hold a draft (auto_drafts keeps ids, statuses and a fingerprint).
+        assert sorted(tables) == ["auto_draft", "auto_drafts", "classifications", "user_rules", "users"]
         for table in tables:
             assert marker not in json.dumps(db.execute(f"SELECT * FROM {table}").fetchall(), default=str)
 
