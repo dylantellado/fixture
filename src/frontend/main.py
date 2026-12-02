@@ -30,6 +30,7 @@ import logging
 import os
 import re
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -239,12 +240,16 @@ def home(request: Request):
     # Load each service separately so one failing doesn't hide the other.
     calendar = {"items": [], "calendars": [], "skipped": [], "error": None}
     inbox = {"items": [], "error": None, "labels": None}
+    # Calendar and Gmail are read at the same time: neither waits for the other.
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        events_job = pool.submit(google_data.fetch_events, creds)
+        emails_job = pool.submit(google_data.fetch_emails, creds)
     try:
-        calendar.update(google_data.fetch_events(creds))
+        calendar.update(events_job.result())
     except HttpError as e:
         calendar["error"] = e.reason
     try:
-        inbox["items"] = google_data.fetch_emails(creds)
+        inbox["items"] = emails_job.result()
     except HttpError as e:
         inbox["error"] = e.reason
     if inbox["items"]:
