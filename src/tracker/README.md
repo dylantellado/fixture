@@ -444,11 +444,15 @@ fast path and a bug.
 ## Cost
 
 From the scenario run ([`tracker_scenarios.md`](../../docs/evidence/tracker_scenarios.md)): about
-2,200-2,600 input and 40-170 output tokens per model call, about $0.002 per thread at Gemini 3.8
-Flash's introductory price ($0.0045 from 2027). Threads the labels settle cost nothing. A retry
-doubles it. Latency was about 2-4 s for most calls; a few took 10-32 s with the same token counts and
-no thinking tokens, which is Vertex AI latency, not the tracker. A dashboard should call `/track` in
-the background, not while the user waits.
+2,200-2,500 input and 40-170 output tokens per model call, about $0.002 per thread at Gemini 3.8
+Flash's introductory price ($0.0046 from 2027). Threads the labels settle cost nothing. A retry
+doubles it at most (the scenario report counts only calls that returned).
+
+Latency: the median model call took 4.4 s, but Vertex AI is uneven. Some calls took 10-27 s with the
+same token counts and no thinking tokens, and in 3 of 19 the first call hit the 45 s timeout
+(`gemini.CALL_TIMEOUT_MS`, the drafter's value) and the one retry answered (47-56 s in all). The
+worst case is two timeouts, about 92 s, then `gemini_unavailable`. A dashboard or watcher should
+call `/track` in the background, never while the user waits.
 
 ## Known limits
 
