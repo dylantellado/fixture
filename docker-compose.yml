@@ -167,11 +167,19 @@ services:
       # The classifier service above, unless .env sets CLASSIFIER_URL (e.g. to Cloud Run).
       - CLASSIFIER_URL=${CLASSIFIER_URL:-http://classifier:8002}
       - DRAFTER_URL=http://drafter:8003
+      # The background check that stages checked replies in Gmail drafts (never sends).
+      # Set AUTO_DRAFT=off in .env to turn it off; the interval is in seconds (minimum 30).
+      - AUTO_DRAFT=${AUTO_DRAFT:-on}
+      - AUTO_DRAFT_INTERVAL_SECONDS=${AUTO_DRAFT_INTERVAL_SECONDS:-180}
     ports:
       - "8501:8501"
     depends_on:
       api:
         condition: service_healthy
+      # The settings page loads and checks rules through the drafter; the background check drafts with it.
+      # Started, not healthy: the dashboard works (and says so) while the drafter is down.
+      drafter:
+        condition: service_started
     volumes:
       - ./secrets:/run/secrets:ro
       - ./data:/data

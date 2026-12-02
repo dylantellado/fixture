@@ -1,16 +1,18 @@
-"""Fetch read-only Calendar and Gmail data and format it for display.
+"""Fetch Calendar and Gmail data (read-only) and format it for display.
 
 The fetch_* functions call Google. The format_* helpers are plain
-functions with no network calls, so they are easy to test.
+functions with no network calls, so they are easy to test. Nothing here
+writes to Google: Gmail drafts are created only in gmail_writer.py.
 """
 
 import base64
 import html
 import re
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from email.utils import getaddresses, parseaddr
 from html.parser import HTMLParser
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
@@ -128,33 +130,78 @@ def fetch_thread(creds: Credentials, thread_id: str) -> list[dict]:
     """Return every message in a Gmail thread, oldest first, with its plain-text body.
 
     Read-only (gmail.readonly). Drafts are skipped. Used only to send the thread
-    to the classifier; the text is never logged or saved.
+    to the classifier and the drafter; the text is never logged or saved.
 
     Builds its own Gmail client, because the web app calls this from several
     threads at once and a client must not be shared between threads.
     """
+    return fetch_thread_and_drafts(creds, thread_id)[0]
+
+
+def fetch_thread_and_drafts(creds: Credentials, thread_id: str) -> tuple[list[dict], list[str]]:
+    """The thread's messages (as fetch_thread returns them) and the Gmail message ids of any drafts in it.
+
+    The auto-drafter uses the second list to never add a draft to a thread that
+    already has one (the user's or Fixture's).
+    """
     service = build("gmail", "v1", credentials=creds)
     thread = service.users().threads().get(userId="me", id=thread_id, format="full").execute()
-    return [format_thread_message(m) for m in thread.get("messages", []) if "DRAFT" not in m.get("labelIds", [])]
+    messages = thread.get("messages", [])
+    drafts = [m.get("id", "") for m in messages if "DRAFT" in m.get("labelIds", [])]
+    return [format_thread_message(m) for m in messages if "DRAFT" not in m.get("labelIds", [])], drafts
+
+
+def fetch_inbox_since(creds: Credentials, after: datetime, limit: int = 50) -> list[dict]:
+    """Inbox messages received after `after`, newest first: [{"id", "thread_id"}] (ids only)."""
+    service = build("gmail", "v1", credentials=creds)
+    listing = service.users().messages().list(
+        userId="me", labelIds=["INBOX"], q=f"after:{int(after.timestamp())}", maxResults=limit).execute()
+    return [{"id": m["id"], "thread_id": m["threadId"]} for m in listing.get("messages", [])]
+
+
+def fetch_email_headers(creds: Credentials, message_ids: list[str]) -> dict[str, dict]:
+    """format_email() for each id (headers and snippet, no body), read in parallel. Missing ids are left out."""
+
+    def read(message_id: str) -> dict | None:
+        service = build("gmail", "v1", credentials=creds)  # one client per thread
+        try:
+            message = service.users().messages().get(userId="me", id=message_id, format="metadata",
+                                                     metadataHeaders=["From", "Subject"]).execute()
+        except HttpError:
+            return None
+        return format_email(message)
+
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        found = list(pool.map(read, message_ids))
+    return {m["id"]: m for m in found if m}
 
 
 def fetch_calendar_context(creds: Credentials, days: int = 14) -> dict:
-    """Busy times for the next `days` days and the user's time zone, for drafting a reply.
+    """Busy times and event titles for the next `days` days, and the user's time zone, for drafting a reply.
 
-    Uses Calendar's free/busy query (read-only), across every calendar the user
-    has checked (the same ones the dashboard shows, plus free/busy-only ones).
-    Free/busy gives start and end times only: no titles, attendees or places.
+    Read-only (calendar.readonly), across every calendar the user has checked
+    (the same ones the dashboard shows, plus free/busy-only ones):
+      busy    Calendar's free/busy query: start and end only. The authority on
+              what's busy; every block is blocked whatever its tier.
+      events  the same calendars' events, with titles only (no attendees,
+              places or descriptions), so the drafter can find each event's
+              tier from the user's keywords. Calendars shared as free/busy
+              only have none; their busy times get the default tier.
+    Each item carries a calendar label ("0", "1", ...: its position in the list,
+    never the calendar id, which is often an email address).
 
-    Returns {"busy": [{"start", "end"}], "busy_from", "busy_until", "timezone",
-    "calendars": number read, "unreadable": [names]}. Busy times are UTC ISO strings.
+    Returns {"busy": [{"start", "end", "calendar"}], "events": [{"start", "end",
+    "title", "calendar"}], "busy_from", "busy_until", "timezone", "calendars":
+    number read, "unreadable": [names]}. Times are ISO strings with offsets.
     """
     service = build("calendar", "v3", credentials=creds)
     calendars = [c for c in service.calendarList().list().execute().get("items", []) if c.get("selected")]
     timezone_name = service.calendars().get(calendarId="primary").execute().get("timeZone") or "UTC"
+    labels = {c["id"]: str(i) for i, c in enumerate(calendars)}
 
     start = datetime.now(timezone.utc).replace(microsecond=0)
     end = start + timedelta(days=days)
-    busy, unreadable = [], []
+    busy, unreadable, readable = [], [], []
     # One query covers at most 50 calendars.
     for first in range(0, len(calendars), 50):
         group = calendars[first:first + 50]
@@ -167,9 +214,75 @@ def fetch_calendar_context(creds: Credentials, days: int = 14) -> dict:
             if info.get("errors"):
                 unreadable.append("Primary" if cal.get("primary") else cal.get("summaryOverride") or cal.get("summary", ""))
                 continue
-            busy += [{"start": b["start"], "end": b["end"]} for b in info.get("busy", [])]
-    return {"busy": busy, "busy_from": start.isoformat(), "busy_until": end.isoformat(), "timezone": timezone_name,
-            "calendars": len(calendars) - len(unreadable), "unreadable": unreadable}
+            readable.append(cal)
+            busy += [{"start": b["start"], "end": b["end"], "calendar": labels[cal["id"]]} for b in info.get("busy", [])]
+
+    events = []
+    for cal in readable:
+        if cal.get("accessRole") == "freeBusyReader":
+            continue  # no titles to read; its busy times get the default tier
+        try:
+            events += [{**e, "calendar": labels[cal["id"]]}
+                       for e in fetch_busy_events(service, cal["id"], start, end, timezone_name)]
+        except HttpError:
+            pass  # its busy times still count (from free/busy); they just get the default tier
+    # The drafter takes up to MAX_EVENTS; past that, the soonest are kept (later busy times still
+    # count, from free/busy, with the default tier).
+    events = sorted(events, key=lambda e: e["start"])[:MAX_EVENTS]
+    return {"busy": busy, "events": events, "busy_from": start.isoformat(), "busy_until": end.isoformat(),
+            "timezone": timezone_name, "calendars": len(readable), "unreadable": unreadable}
+
+
+MAX_EVENT_PAGES = 10  # up to 2,500 events per calendar
+MAX_EVENTS = 5000  # in all: the drafter's limit (src/drafter/schemas.py)
+MAX_TITLE_CHARS = 200
+
+
+def fetch_busy_events(service, calendar_id: str, start: datetime, end: datetime, timezone_name: str) -> list[dict]:
+    """One calendar's events that make the user busy, between start and end: [{"start", "end", "title"}]."""
+    found, page_token = [], None
+    for _ in range(MAX_EVENT_PAGES):
+        result = service.events().list(
+            calendarId=calendar_id, timeMin=start.isoformat(), timeMax=end.isoformat(), singleEvents=True,
+            maxResults=250, pageToken=page_token,
+            fields="items(summary,start,end,status,transparency,eventType,attendees(self,responseStatus)),"
+                   "nextPageToken").execute()
+        found += [e for e in (busy_event(item, timezone_name) for item in result.get("items", [])) if e]
+        page_token = result.get("nextPageToken")
+        if not page_token:
+            break
+    return found
+
+
+def busy_event(event: dict, timezone_name: str) -> dict | None:
+    """{"start", "end", "title"} for an event that makes the user busy, else None.
+
+    Skipped, as Calendar's free/busy does: cancelled events, events marked
+    "free" (transparent), events the user declined, and working-location
+    markers. All-day events run from local midnight to midnight.
+    """
+    if event.get("status") == "cancelled" or event.get("transparency") == "transparent":
+        return None
+    if event.get("eventType") == "workingLocation":
+        return None
+    if any(a.get("self") and a.get("responseStatus") == "declined" for a in event.get("attendees", [])):
+        return None
+    try:
+        zone = ZoneInfo(timezone_name)
+    except (ZoneInfoNotFoundError, ValueError):
+        zone = timezone.utc
+
+    def moment(when: dict) -> str | None:
+        if "dateTime" in when:
+            return when["dateTime"]
+        if "date" in when:
+            return datetime.combine(date.fromisoformat(when["date"]), time(0), tzinfo=zone).isoformat()
+        return None
+
+    start, end = moment(event.get("start", {})), moment(event.get("end", {}))
+    if not start or not end:
+        return None
+    return {"start": start, "end": end, "title": (event.get("summary") or "")[:MAX_TITLE_CHARS]}
 
 
 # A plain email address, safe to put inside a Gmail search query.
@@ -285,7 +398,11 @@ def find_scheduling_keyword(text: str) -> str | None:
 
 
 def format_thread_message(message: dict) -> dict:
-    """Turn a Gmail API message (full format) into what the classifier needs."""
+    """Turn a Gmail API message (full format) into what the classifier needs.
+
+    The reply_* fields are the headers a reply needs (gmail_writer.py); like the
+    rest, they are never logged or saved.
+    """
     headers = {h["name"].lower(): h["value"] for h in message.get("payload", {}).get("headers", [])}
     name, address = parseaddr(headers.get("from", ""))
     recipients = getaddresses([headers.get("to", ""), headers.get("cc", "")])
@@ -299,6 +416,14 @@ def format_thread_message(message: dict) -> dict:
         "subject": headers.get("subject", ""),
         "body": message_text(message.get("payload", {})) or html.unescape(message.get("snippet", "")),
         "sent": "SENT" in message.get("labelIds", []),
+        "received_ms": int(message.get("internalDate", 0) or 0),
+        "reply_headers": {
+            "message_id": headers.get("message-id", ""),
+            "references": headers.get("references", ""),
+            "reply_to": headers.get("reply-to", ""),
+            "to": headers.get("to", ""),
+            "cc": headers.get("cc", ""),
+        },
     }
 
 

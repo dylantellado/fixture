@@ -9,7 +9,7 @@ import pytest
 
 import slots
 from embeddings import EmbeddingError
-from rules import rules_for
+from rules import WEEKDAYS, rules_for
 
 NY = "America/New_York"
 NOW = "2026-11-09T10:00:00-05:00"  # a Monday
@@ -17,6 +17,16 @@ NOW = "2026-11-09T10:00:00-05:00"  # a Monday
 
 def dt(value: str) -> datetime:
     return datetime.fromisoformat(value)
+
+
+def weekly(start="08:00", end="20:00", days=tuple(WEEKDAYS)) -> dict:
+    """A weekly_hours rule: these hours on these days, no meetings on the others."""
+    return {day: ({"start": start, "end": end} if day in days else None) for day in WEEKDAYS}
+
+
+def tiers(fixed=(), protected=(), flexible=(), default="protected") -> dict:
+    """An event_tiers rule."""
+    return {"fixed": list(fixed), "protected": list(protected), "flexible": list(flexible), "default": default}
 
 
 def make_cal(busy=(), now=NOW, tz=NY, busy_until=None, **overrides) -> slots.Calendar:

@@ -124,8 +124,11 @@ src/
   rag/         embeds messages and threads with Vertex AI into ChromaDB (one-shot job)
   api/         HTTP API: health check and search (one user's messages, with thread context)
   classifier/  labels one email with Gemini (label, needs_response, reason)
-  drafter/     drafts a calendar-aware reply to one email; every time in it is checked in code
-  frontend/    web app: Google sign-in, dashboard with live email labels and Draft reply, search page
+  drafter/     drafts a calendar-aware reply to one email; every time in it is checked in code; owns the
+               rules format (defaults and validation), stores nothing
+  frontend/    web app: Google sign-in, dashboard with live email labels, Draft reply and Fixture's Gmail
+               drafts, a settings page for each user's rules, a background check that stages checked
+               replies in Gmail drafts (never sends), search page
 ```
 
 eval-v1 is frozen at tag eval-v1. Never used for tuning. Rule changes create eval-v1.1: `data/eval/v1.1/` is eval-v1 under labeling rules v1.5 (one answer changed).
@@ -156,11 +159,11 @@ Each service under `src/` is its own [uv](https://docs.astral.sh/uv/) project wi
 
    Ran `docker compose` before `dvc pull`? On Linux, Docker created the data folders as root: run `sudo chown -R "$USER" data`, then `dvc pull`.
 
-Startup order: `ingest` → `preprocess` → `rag` run once and exit, each waiting for the previous one to succeed. `rag` also waits for `chromadb` to be healthy. `api` starts after `rag` finishes, and `frontend` starts after `api` is healthy. `classifier` and `drafter` start on their own; until the classifier is up, the dashboard uses keyword tags, and until the drafter is up, Draft reply shows an error.
+Startup order: `ingest` → `preprocess` → `rag` run once and exit, each waiting for the previous one to succeed. `rag` also waits for `chromadb` to be healthy. `api` starts after `rag` finishes, and `frontend` starts after `api` is healthy and `drafter` has started. `classifier` and `drafter` start on their own; until the classifier is up, the dashboard uses keyword tags, and until the drafter is up, Draft reply and the settings page say so and the background check retries later.
 
 `rag`, `api`, `classifier` and `drafter` need Google application-default credentials for Vertex AI. Run `gcloud auth application-default login` once; Docker mounts `~/.config/gcloud` read-only into those four services (no API keys, nothing in `.env`). Without credentials `rag` can't embed the messages and exits with an error, so `api` and `frontend` don't start; the classifier alone falls back gracefully (the dashboard uses keyword tags).
 
-**Privacy:** indexing and search send email text to Vertex AI in our own GCP project (`rag` embeds every indexed message, today the fictional data-v1 corpus; `api` embeds each search query). Live classification sends the signed-in user's email text (the 20 most recent inbox emails and their threads, quoted replies and signatures removed) to Gemini in our own GCP project (`fixture-ac215-96dhbm`). **Draft reply** (only when clicked) sends that email's thread, the user's free/busy times for the next 14 days (start and end only, no event details) and recent emails with the sender to Gemini and Vertex AI embeddings in the same project; the draft is shown in the browser only, never sent, saved, or added to Gmail. Email text is never logged or saved; `data/fixture.db` keeps only a hash of the account's email and each message id's label, `needs_response`, reason, model, rules version and time, and signing out deletes that account's rows.
+**Privacy:** indexing and search send email text to Vertex AI in our own GCP project (`rag` embeds every indexed message, today the fictional data-v1 corpus; `api` embeds each search query). Live classification sends the signed-in user's email text (the 20 most recent inbox emails and their threads, quoted replies and signatures removed) to Gemini in our own GCP project (`fixture-ac215-96dhbm`). **Draft reply**, and the background check for each new email that needs a reply, send that email's thread, the user's free/busy times for their horizon (14 days by default), their events' titles (only to apply their tiers: titles never reach Gemini or a log) and recent emails with the sender to the drafter, Gemini and Vertex AI embeddings in the same project. A Draft reply draft is shown in the browser only; a background draft goes to the user's own Gmail drafts. Fixture never sends email or changes a calendar. Email text, subjects, addresses and drafts are never logged or saved; `data/fixture.db` keeps, per account (a hash of its email), each message id's label, `needs_response`, reason, model, rules version and time (deleted on sign-out), the user's rules and auto-draft switch, and for each email the background check handled: ids, a status, a short reason Fixture wrote, the rules version and a sha256 fingerprint of the draft text (to tell later whether the user edited it).
 
 | Service  | Host URL               |
 |----------|------------------------|
@@ -185,14 +188,15 @@ uv add <package>                                    # add a dependency
 ## Draft reply
 
 On the dashboard, open an email marked **Needs response** and click **Draft reply**. Fixture
-reads the thread, your Calendar free/busy for the next 14 days across your checked calendars
-and your calendar's time zone, and your recent emails with the sender (the last ~10 other
-threads), all with the existing read-only permissions. It sends them, with the email's cached
-label, to the [drafter](src/drafter/README.md), which:
+reads the thread, your Calendar free/busy across your checked calendars for as far ahead as your
+rules allow (14 days by default), those calendars' event titles (for your tiers) and your
+calendar's time zone, and your recent emails with the sender (the last ~10 other threads), all
+with read-only permissions. It sends them, with the email's cached label and
+[your rules](#your-rules-settings-page), to the [drafter](src/drafter/README.md), which:
 
-- computes the times you can offer **in code** from your busy times and rules (8 AM-8 PM every
-  day, 24 hours' notice, 15 minutes around busy events, 30-minute meetings unless the email says
-  otherwise, 14 days ahead; busy events are never offered),
+- computes the times you can offer **in code** from your busy times and rules (by default 8 AM-8
+  PM every day, 24 hours' notice, 15 minutes around busy events, 30-minute meetings unless the
+  email says otherwise, 14 days ahead; busy events are never offered, whatever their tier),
 - picks the 5 most relevant past emails with `gemini-embedding-001`,
 - asks Gemini for one reply in JSON: offer 2-3 times on different days, accept one of the
   sender's times only if it's free and allowed, reply to an assistant, answer a question, or
@@ -202,8 +206,10 @@ label, to the [drafter](src/drafter/README.md), which:
   then refused: an unchecked draft is never shown.
 
 The panel shows the draft (editable, with Copy and Regenerate), the times it offers or accepts,
-each check, and the past emails it used (subject and date). Nothing is sent, saved, or added to
-Gmail drafts, and the calendar is never changed. Results on 16 fake scenarios, including a
+each check, and the past emails it used (subject and date); when nothing is free, the events you
+could move and the times each would open. Nothing is sent, saved, or added to Gmail drafts from
+this panel (the [background check](#gmail-drafts-auto-draft) does that), and the calendar is
+never changed. Results on 16 fake scenarios, including a
 prompt-injection email and a fully booked week: [`docs/evidence/ms3/draft_scenarios.md`](docs/evidence/ms3/draft_scenarios.md).
 
 To run it locally without Docker, start the classifier, the drafter and the web app, each from
@@ -214,6 +220,88 @@ cd src/classifier && GOOGLE_CLOUD_PROJECT=fixture-ac215-96dhbm uv run uvicorn ma
 cd src/drafter    && GOOGLE_CLOUD_PROJECT=fixture-ac215-96dhbm uv run uvicorn main:app --port 8003
 cd src/frontend   && uv run uvicorn main:app --port 8501
 ```
+
+## Gmail drafts (auto-draft)
+
+For users who allow it, Fixture stages a checked reply in Gmail for each new email that needs one.
+**Fixture never sends email: drafts only**, and it never changes your calendar.
+
+While the web app runs, a background check ([`src/frontend/auto_drafts.py`](src/frontend/auto_drafts.py))
+looks at each signed-in user's inbox every 3 minutes (`AUTO_DRAFT_INTERVAL_SECONDS`; the
+dashboard's **Check now** runs it at once). For each email that arrived **since auto-drafting was
+turned on** (never older email), oldest first:
+
+| What Fixture finds | What it does |
+|---|---|
+| your own email, an older message of a thread with newer ones, or the classifier says no reply is needed | **skipped**, with the reason in Fixture activity |
+| the thread already has a draft (yours or Fixture's) | **needs your attention**: Fixture never adds a second draft |
+| the drafter returns a draft that passed every check | a **Gmail draft** replying in the thread (reply-all, never to you), following your rules |
+| no free time fits your rules | **needs your attention** with the reason, plus events you could move (open Draft reply); nothing in Gmail |
+| the draft failed its checks twice | **needs your attention**, naming the failed checks; nothing in Gmail |
+| the classifier, drafter, Gemini or Gmail is down | tried again on the next check, 3 tries in all, then needs your attention |
+
+Each email is claimed in `data/fixture.db` before any work starts (an insert only one caller can
+win), so **no email is ever drafted twice**, even with two checks at once or after signing in again.
+On every check Fixture also follows up its waiting drafts:
+
+| Since Fixture drafted | What Fixture does |
+|---|---|
+| nothing changed | leaves the draft waiting |
+| **you edited the draft** (its text or Gmail message id changed) | marks it "You edited" and **never touches it again** |
+| **a newer message arrived** and the draft is untouched | **deletes its own outdated draft** ("Replaced") and handles the newer message like any new email: a fresh draft if it needs a reply, nothing if it was your reply |
+| the draft is gone and you replied | "Sent by you" |
+| the draft is gone and you didn't reply | "Discarded" |
+
+The dashboard's **Gmail drafts** card shows the switch, the last check and 24-hour counts;
+**Needs your attention** lists emails with the reason (Open in Gmail, Draft reply, Dismiss); and
+**Fixture activity** lists the last 20 outcomes with the rules version each draft followed.
+`AUTO_DRAFT=off` in `.env` turns the background check off for the whole app.
+
+### Allowing Gmail drafts (Google consent screen and sign-in)
+
+Creating drafts needs one write permission, `https://www.googleapis.com/auth/gmail.compose`. It's
+the narrowest Gmail scope that can create drafts; Google has no drafts-only scope, so Google
+describes it as **"Manage drafts and send emails"**. Fixture uses it only to create, read and
+delete its own untouched drafts, and a test fails if any web app file calls a send method. The
+permission is optional: without it Fixture stays read-only (Draft reply still works).
+
+One-time setup by a project owner (Google Cloud console, project `fixture-ac215-96dhbm`):
+
+1. **Google Auth Platform → Data Access → Add or remove scopes**: add
+   `https://www.googleapis.com/auth/gmail.compose` (filter for "gmail.compose"), click **Update**,
+   then **Save**. It's a restricted scope; in Testing mode that needs no verification.
+2. **Google Auth Platform → Audience**: check that every person who'll use it is a **test user**.
+
+Each user then signs in again: **Sign out** (top right) and **Continue with Google**, or click
+**Allow Gmail drafts** on the dashboard. On Google's screen, tick **"Manage drafts and send
+emails"** (plus the read-only Calendar and Gmail ones). Auto-drafting turns on at once, for email
+that arrives from then on; pause it on the dashboard or the settings page. Testing-mode logins
+expire after about 7 days; when one does, auto-drafting stops until you sign in again.
+
+## Your rules (settings page)
+
+**Settings** (top bar) is a checklist of your scheduling rules. Every draft, from Draft reply or
+the background check, follows them, and the drafter's checker enforces them in code:
+
+- **Days and hours:** which weekdays you take meetings and the window for each (e.g. 9-5 on
+  weekdays, 10-2 on Saturday, never Sunday), in your Google Calendar's time zone.
+- **Buffers and notice:** the buffer before and after busy events, minimum notice, how far ahead
+  to book, and the default meeting length.
+- **Event tiers:** keywords that put your calendar events in a tier, plus a tier for events that
+  match none (Protected by default). **No busy event is ever offered, whatever its tier**; the
+  calendar is never changed. Tiers decide the buffer and what Fixture suggests when nothing is free:
+
+  | Tier | Buffer around it | When no time is free |
+  |---|---|---|
+  | **Fixed** (e.g. practice, exam) | yes | never suggested for moving |
+  | **Protected** (e.g. office hours) | yes | suggested only if moving Flexible events frees nothing, marked as needing your approval |
+  | **Flexible** (e.g. gym, lunch) | none: back to back is fine | suggested first, with the times moving it would open |
+
+The drafter checks the rules ([`POST /rules/validate`](src/drafter/README.md#rules)) and the page
+shows every problem next to its field; nothing is saved until they're valid. Your rules are kept
+in `data/fixture.db` (per account, kept when you sign out; **Reset to defaults** deletes them)
+and sent with every draft request. Each draft records its `rules_version` (`2.0+<hash>` for your
+rules), shown in Fixture activity and the Draft reply panel.
 
 ## Data contract
 
@@ -230,6 +318,7 @@ What changed for the search side in Milestone 3 (Will: nothing changes in your f
 - **Data is in DVC (Will):** `data/source/` is no longer in git. Run `dvc pull` after cloning or checking out (needs gcloud application-default credentials). Paths, file shapes and ids don't change. `dvc repro` reruns `generate` → `assemble` → `ingest` → `preprocess` and records every hash in `dvc.lock`; releases are git tags `data-vN` listed in [`docs/data/versions.md`](docs/data/versions.md).
 - **Generated data (Will):** `src/generate` writes new users (`user_05` to `user_12`) whose threads are built from ground-truth thread states and written by Claude. `data/source/` is now assembled from `data/base/` (data-v1, unchanged) and `data/generated/`. Two new files in `data/source/`: `splits.json` (which users are `train` and which are held-out `eval`) and `thread_states.jsonl` (the true thread state after every generated message, state schema v0.1). New `user_id`s appear in `messages.jsonl`; rag indexes them like any other user.
 - Measurements: [`docs/evidence/retrieval_check.md`](docs/evidence/retrieval_check.md) and [`docs/evidence/rag_experiments.md`](docs/evidence/rag_experiments.md).
+- **Auto-drafts and rules (Dylan, after MS3):** the web app stages checked replies in users' Gmail drafts (new scope `gmail.compose`, never sends) and stores each user's rules (rules format version 2, see [Rules](#rules-format-version-2)) in `data/fixture.db` tables `user_rules`, `auto_draft` and `auto_drafts` (ids, statuses and fingerprints only; never email text). The drafter gains `GET /rules/defaults`, `POST /rules/validate`, the `events` request field and `move_suggestions` in the response. No pipeline file changes.
 - **New service, `drafter` (Dylan):** `POST /draft` drafts a calendar-aware reply to one live Gmail email for the dashboard's Draft reply button (contract under [Drafter](#drafter) below). It doesn't read or change any pipeline file, and nothing in `data/` changes. It uses the same labels as `messages.jsonl` and the classifier, and the same embedding model and task types as rag and the api, so a per-user inbox index built by rag could later replace its live sender search.
 
 ### Pipeline files
@@ -355,9 +444,35 @@ Labels live Gmail emails for the web app; it doesn't read the pipeline's files. 
 
 Drafts a reply to one email for the web app; it doesn't read the pipeline's files, Gmail or Calendar (the web app sends everything). Details, full examples and the checks: `src/drafter/README.md`.
 
-- `GET /health` → `{"status": "ok", "model": "gemini-3.8-flash", "embedding_model": "gemini-embedding-001", "rules_version": "1.0"}`. `rules_version` is the version of `src/drafter/rules/default_rules.json`.
-- `POST /draft` with `{"thread": [{"from", "to", "date", "subject", "body", "id"?, "from_user"?}], "target_index": int, "user": {"name", "email", "timezone"}, "classification"?: {"label", "needs_response", "reason"}, "busy": [{"start", "end"}], "busy_until"?: str, "past_messages"?: [{"id", "from", "to", "date", "subject", "body", "thread_id"?, "from_user"?}], "now"?: str, "rules"?: {...}, "regenerate"?: bool, "message_id"?: str}`. Times are ISO 8601 with a UTC offset; `timezone` is an IANA name. Without `classification`, the drafter calls the classifier (`CLASSIFIER_URL`, with a Google ID token when it's an `https://` Cloud Run URL).
-- Returns `{"status", "draft_text", "action", "offered_times", "accepted_time", "confirmed_time", "checks", "context_used", "warnings", "error", "error_type", "label", "needs_response", "meeting_minutes", "model", "rules_version", "attempts", "latency_ms", "usage"}`. `status` is `drafted`, `no_reply_needed`, `no_free_time` or `error`; `draft_text` is `""` unless `drafted`. Each time is `{"start", "end", "label"}` in the user's time zone. `checks` lists seven checks (`name`, `passed`, `detail`); a draft is returned only if all pass. `context_used` lists the past emails given to the model (`id`, `score`, `cited`, `why`). Valid requests always get `200`; invalid input gets `422`.
-- The web app never stores drafts. Logs on both sides hold message ids, statuses, counts, check names, tokens and timing, never email text or the draft.
+- `GET /health` → `{"status": "ok", "model": "gemini-3.8-flash", "embedding_model": "gemini-embedding-001", "rules_version": "2.0"}`. `rules_version` is the version of `src/drafter/rules/default_rules.json`.
+- `POST /draft` with `{"thread": [{"from", "to", "date", "subject", "body", "id"?, "from_user"?}], "target_index": int, "user": {"name", "email", "timezone"}, "classification"?: {"label", "needs_response", "reason"}, "busy": [{"start", "end", "calendar"?}], "events"?: [{"start", "end", "title", "calendar"?}], "busy_until"?: str, "past_messages"?: [{"id", "from", "to", "date", "subject", "body", "thread_id"?, "from_user"?}], "now"?: str, "rules"?: {...}, "regenerate"?: bool, "message_id"?: str}`. Times are ISO 8601 with a UTC offset; `timezone` is an IANA name. `busy` (free/busy) is always blocked; `events` (titles) only set each busy event's tier; `calendar` is a short label (`^[A-Za-z0-9_-]{0,20}$`, the web app sends `"0"`, `"1"`, ...), never a calendar id. `rules` is the user's rules (below). Without `classification`, the drafter calls the classifier (`CLASSIFIER_URL`, with a Google ID token when it's an `https://` Cloud Run URL).
+- Returns `{"status", "draft_text", "action", "offered_times", "accepted_time", "confirmed_time", "checks", "context_used", "warnings", "move_suggestions", "error", "error_type", "label", "needs_response", "meeting_minutes", "model", "rules_version", "attempts", "latency_ms", "usage"}`. `status` is `drafted`, `no_reply_needed`, `no_free_time` or `error`; `draft_text` is `""` unless `drafted`. Each time is `{"start", "end", "label"}` in the user's time zone. `checks` lists seven checks (`name`, `passed`, `detail`); a draft is returned only if all pass. `context_used` lists the past emails given to the model (`id`, `score`, `cited`, `why`). `move_suggestions` (only with `no_free_time`) lists up to 3 events the user could move: `{"tier", "title", "start", "end", "label", "needs_approval", "opens": [time]}`. Valid requests always get `200`; invalid input (including invalid rules) gets `422`.
+- `GET /rules/defaults` → `{"rules_version", "rules", "description", "limits": {name: {"min", "max", "unit", "label"}}, "tiers", "max_keywords", "max_keyword_chars"}`.
+- `POST /rules/validate` with `{"rules": {...}}` → always `200`: `{"valid", "errors": [{"field", "message"}], "rules"` (canonical form, or `null`), `"effective", "rules_version", "description"}`. Stores nothing.
+- The drafter stores nothing (no database or volume). The web app stores no draft text: Draft reply drafts are shown only, and background drafts live in the user's Gmail (Fixture keeps ids and a fingerprint). Logs on both sides hold message ids, statuses, counts, check names, tokens and timing, never email text, event titles, keywords or the draft.
+
+### Rules (format version 2)
+
+Each user's scheduling rules, owned by the drafter (defaults in `src/drafter/rules/default_rules.json`, validation in `src/drafter/rules.py`), stored by the web app (`data/fixture.db`, table `user_rules`: account hash, rules JSON, `rules_version`, time) and sent as `rules` in every `POST /draft`. Any service that needs them (e.g. a tracker) gets them from the web app in this same JSON and can check them with `POST /rules/validate`. All keys are optional; a missing key means the default; unknown keys are refused:
+
+```json
+{
+  "weekly_hours": {"mon": {"start": "09:00", "end": "17:00"}, "tue": {"start": "09:00", "end": "17:00"},
+                   "wed": {"start": "09:00", "end": "17:00"}, "thu": {"start": "09:00", "end": "17:00"},
+                   "fri": {"start": "09:00", "end": "17:00"}, "sat": {"start": "10:00", "end": "14:00"}, "sun": null},
+  "buffer_minutes": 15,
+  "min_notice_hours": 24,
+  "horizon_days": 14,
+  "default_meeting_minutes": 30,
+  "slot_step_minutes": 30,
+  "event_tiers": {"fixed": ["exam", "practice"], "protected": ["office hours"], "flexible": ["gym", "lunch"],
+                  "default": "protected"}
+}
+```
+
+- `weekly_hours`: all seven days; each a 24-hour `start`/`end` window in the user's calendar time zone (`end` may be `"24:00"`) or `null` for no meetings that day.
+- `buffer_minutes` (0-180) applies around Fixed and Protected events only; `min_notice_hours` (0-336); `horizon_days` (1-60); `default_meeting_minutes` (10-240); `slot_step_minutes` (5-120, not on the settings page).
+- `event_tiers`: keywords (lowercase, whole words or phrases, at most 30 per tier and 40 characters each, each in one tier only) matched against event titles; the strictest matching tier wins; `default` is the tier of everything else. Busy events are never offered whatever their tier (in code).
+- `rules_version`: `"2.0"` for the defaults, else `"2.0+"` and 8 hex characters of the sha256 of the canonical rules (what `POST /rules/validate` returns as `rules`). The same rules always give the same version. A change to the format bumps the major version.
 
 Inside Docker, `rag` and `api` reach ChromaDB at `CHROMA_HOST=chromadb`, `CHROMA_PORT=8000`, the frontend reaches the API at `API_URL=http://api:8000`, the classifier at `CLASSIFIER_URL=http://classifier:8002` and the drafter at `DRAFTER_URL=http://drafter:8003`, and the drafter reaches the classifier at `CLASSIFIER_URL=http://classifier:8002`.

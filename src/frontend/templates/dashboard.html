@@ -5,7 +5,7 @@
 <main class="dashboard">
   <section class="intro">
     <h1>Welcome, {{ user.name.split(' ')[0] }}.</h1>
-    <p class="muted">Fixture is connected to your Google account with read-only access.</p>
+    <p class="muted">Fixture is connected to your Google account: it reads your Calendar and Gmail{% if auto.can_draft %}, and can create Gmail drafts (it never sends email){% endif %}. It never changes your calendar.</p>
     <div class="status-row">
       {% for label, data in [("Google Calendar", calendar), ("Gmail", inbox)] %}
       <span class="status {{ 'status-error' if data.error else 'status-ok' }}">
@@ -13,6 +13,70 @@
       </span>
       {% endfor %}
     </div>
+  </section>
+
+  {% if notice %}<p class="notice" role="status">{{ notice }}</p>{% endif %}
+
+  {# --- Gmail drafts: the auto-drafter's state, and what needs the user's attention --- #}
+  {% set c = auto.counts %}
+  <section class="card auto-card">
+    <header class="card-head">
+      <h2>Gmail drafts</h2>
+      {% if not auto.can_draft %}<span class="status status-error"><span class="dot"></span>Not allowed yet</span>
+      {% elif not auto.app_on %}<span class="status status-muted"><span class="dot"></span>Off for this app</span>
+      {% elif auto.active %}<span class="status status-ok"><span class="dot"></span>On</span>
+      {% else %}<span class="status status-muted"><span class="dot"></span>Paused</span>{% endif %}
+    </header>
+    <div class="auto-body">
+      {% if not auto.can_draft %}
+      <p>Let Fixture put a checked reply in your Gmail drafts for each new email that needs one. You review and send it yourself: Fixture never sends email.</p>
+      <div class="auto-actions"><a class="btn-primary btn-small" href="/auth/login">Allow Gmail drafts</a></div>
+      <p class="muted small">Google will ask to let Fixture "Manage drafts and send emails", the narrowest permission that can create drafts. Fixture only creates drafts.</p>
+      {% elif not auto.app_on %}
+      <p class="muted">Auto-drafting is turned off for this copy of the app (AUTO_DRAFT=off). Draft reply still works on any email below.</p>
+      {% elif not auto.active %}
+      <p>Auto-drafting is paused. Turning it on drafts replies to email that arrives from then on.</p>
+      <form method="post" action="/settings/auto-draft" class="auto-actions">
+        <input type="hidden" name="enabled" value="on"><input type="hidden" name="back" value="/">
+        <button type="submit" class="btn-primary btn-small">Turn on</button>
+      </form>
+      {% else %}
+      <p>Every {{ auto.interval_minutes }} min, Fixture checks for new email that needs a reply and puts a checked reply in your Gmail drafts, following <a href="/settings">your rules</a>. Last check: {{ auto.last_check or "not yet" }}.</p>
+      <p class="muted small">Last 24 hours: {{ c.get("drafted", 0) }} drafted · {{ c.get("skipped", 0) }} skipped · {{ c.get("needs_attention", 0) }} need{{ "s" if c.get("needs_attention", 0) == 1 }} your attention</p>
+      <div class="auto-actions">
+        <form method="post" action="/auto-drafts/check-now"><button type="submit" class="btn-ghost">Check now</button></form>
+        <form method="post" action="/settings/auto-draft">
+          <input type="hidden" name="enabled" value="off"><input type="hidden" name="back" value="/">
+          <button type="submit" class="btn-ghost">Pause</button>
+        </form>
+      </div>
+      {% endif %}
+    </div>
+
+    {% if auto.attention %}
+    <h3 class="subhead">Needs your attention <span class="count">{{ auto.attention | length }}</span></h3>
+    <ul class="list attention">
+      {% for a in auto.attention %}
+      <li class="row attention-row">
+        <div class="what">
+          <span class="title">{{ a.sender }}</span>
+          <span class="sub">{{ a.subject }}</span>
+          <span class="reason">{{ a.reason }}</span>
+          {# Same panel as in Recent emails (static/draft.js): shows the reason in full, or a draft to copy. #}
+          <div class="draft" data-message-id="{{ a.message_id }}" data-thread-id="{{ a.thread_id }}">
+            <button type="button" class="btn-draft">Draft reply</button>
+            <div class="draft-panel" hidden></div>
+          </div>
+        </div>
+        <div class="meta">
+          <span class="date">{{ a.when }}</span>
+          <a class="link" href="{{ a.gmail_url }}" target="_blank" rel="noopener">Open in Gmail</a>
+          <form method="post" action="/auto-drafts/{{ a.message_id }}/dismiss"><button type="submit" class="link-btn">Dismiss</button></form>
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
   </section>
 
   <div class="grid">
@@ -111,7 +175,8 @@
                 <span class="date">{{ m.date }}</span>
                 {% if ai.state == "done" %}
                 <span class="label-chip label-{{ ai.label }}" title="{{ ai.reason }}">{{ ai.label_name }}</span>
-                {% if ai.needs_response %}<span class="tag tag-respond">Needs response</span>{% endif %}
+                {% if m.gmail_draft_url %}<span class="tag tag-ok" title="Fixture put a checked reply in your Gmail drafts">Draft in Gmail</span>
+                {% elif ai.needs_response %}<span class="tag tag-respond">Needs response</span>{% endif %}
                 {% elif ai.state == "pending" %}
                 <span class="tag tag-pending">Classifying…</span>
                 {% elif m.scheduling_match %}
@@ -132,6 +197,9 @@
               <p class="why">Tagged as scheduling by keyword rules because it mentions <strong>“{{ m.scheduling_match }}”</strong>.</p>
               {% endif %}
               {% endif %}
+              {% if m.gmail_draft_url %}
+              <p class="why">Fixture put a checked reply in your Gmail drafts. <a href="{{ m.gmail_draft_url }}" target="_blank" rel="noopener">Open it in Gmail</a> to review and send it.</p>
+              {% endif %}
               {% if ai.state == "done" and ai.needs_response %}
               {# static/draft.js fills the panel. Nothing is sent or saved. #}
               <div class="draft" data-message-id="{{ m.id }}" data-thread-id="{{ m.thread_id }}">
@@ -149,7 +217,38 @@
     </section>
   </div>
 
-  <p class="footnote">Read-only demo. Showing your next 10 events across your checked calendars and 20 most recent inbox emails (headers and Gmail's short preview on screen). To label them, each email's thread is sent to Gemini in Fixture's own Google Cloud project; labels are cached per account by message id (never the email text) and deleted when you sign out. If the classifier is down, tags come from simple keyword rules. "Draft reply" sends that thread, your free/busy times for the next 14 days (no event details) and recent emails with the sender to Gemini in the same project; the draft is shown here only, never sent, saved or added to Gmail.</p>
+  {# --- What the auto-drafter did recently --- #}
+  {% set STATUS_NAMES = {"drafted": "Drafted", "skipped": "Skipped", "needs_attention": "Needs attention",
+                         "edited": "You edited", "sent": "Sent by you", "discarded": "Discarded",
+                         "replaced": "Replaced", "resolved": "Resolved", "dismissed": "Dismissed"} %}
+  <section class="card activity-card">
+    <header class="card-head">
+      <h2>Fixture activity</h2>
+      <span class="count">{{ auto.recent | length }}</span>
+    </header>
+    {% if not auto.recent %}
+    <p class="empty">Nothing yet. When auto-drafting is on, every new email Fixture looks at shows up here: drafted, skipped (with why), or needing your attention.</p>
+    {% else %}
+    <ul class="list">
+      {% for r in auto.recent %}
+      <li class="row activity-row">
+        <span class="activity-status activity-{{ r.status }}">{{ STATUS_NAMES.get(r.status, r.status) }}</span>
+        <div class="what">
+          <span class="title">{{ r.sender }}{% if r.subject %} · <span class="sub-inline">{{ r.subject }}</span>{% endif %}</span>
+          <span class="sub">{{ r.reason }}</span>
+        </div>
+        <div class="meta">
+          <span class="date">{{ r.when }}</span>
+          {% if r.rules_version %}<span class="sub" title="The rules this draft followed">rules v{{ r.rules_version }}</span>{% endif %}
+          {% if r.status == "drafted" %}<a class="link" href="{{ r.gmail_url }}" target="_blank" rel="noopener">Open in Gmail</a>{% endif %}
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </section>
+
+  <p class="footnote">Showing your next 10 events across your checked calendars and 20 most recent inbox emails (headers and Gmail's short preview on screen). To label them, each email's thread is sent to Gemini in Fixture's own Google Cloud project; labels are cached per account by message id (never the email text) and deleted when you sign out. "Draft reply", and the auto-drafter for each new email that needs a reply, send that thread, your free/busy times (with event titles only to apply your tiers, never sent to Gemini) and recent emails with the sender to the drafter and Gemini in the same project. Auto-drafts go to your Gmail drafts for you to review; Fixture never sends email or changes your calendar, and keeps only message ids and statuses, never the text.</p>
 </main>
 
 <script src="{{ url_for('static', path='draft.js') }}" defer></script>
