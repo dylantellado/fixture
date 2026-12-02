@@ -10,10 +10,11 @@ same function (or the endpoint) whenever a scheduling thread gets a new email.
   3. Read (reader.py): one Gemini call says where the scheduling stands, and if
      a time was agreed, its start, the accepting message and the event details.
      One retry, only for a transient API error or an unparseable answer.
-  4. Check (agreement.py, booking.py), all in code: the time was offered by one
-     side and identified by the other, nothing changed it since, it's in the
-     future, not on the calendar yet, clashes with nothing, and passes the
-     user's rules. Only then is an event returned (stage time_agreed). A failed
+  4. Check (agreement.py, booking.py, booking_rules.py), all in code: the time was
+     offered by one side and identified by the other, nothing changed it since, it's
+     in the future, not on the calendar yet, clashes with nothing, and follows the
+     user's rules (hours and buffers by tier; a broken notice or how-far-ahead limit
+     only adds rules_warnings). Only then is an event returned (stage time_agreed). A failed
      check is never retried: it's a fact about the thread, so the stage is
      needs_review with the reasons.
 
@@ -34,7 +35,7 @@ import facts
 import reader
 import stages
 from agreement import check_agreement
-from booking_rules import BookingRules, BusyTimesOnly, default_meeting_minutes, rules_version
+from booking_rules import BookingRules, UserRules, default_meeting_minutes, rules_version
 from gemini import GeminiError
 from schemas import TrackRequest
 from times import days_between, format_interval, interval, iso_local, time_out
@@ -48,7 +49,7 @@ class Deps:
 
     gemini: object  # .generate_json(system, user, schema, temperature) -> (dict, usage)
     model: str
-    rules_check: BookingRules = field(default_factory=BusyTimesOnly)
+    rules_check: BookingRules = field(default_factory=UserRules)
     sleep: Callable[[float], None] = time.sleep  # the wait before a retry (tests pass a no-op)
 
 
@@ -66,6 +67,7 @@ def run(request: TrackRequest, deps: Deps) -> dict:
 
     response = {"status": "ok", "stage": None, "waiting_on": None, "next_step": None, "summary": "", "reasons": [],
                 "meeting_time": None, "evidence": None, "event": None, "checks": [], "warnings": [],
+                "rules_warnings": [],
                 "last_message": {"index": last.index, "sent_by": "me" if last.from_user else "them",
                                  "date": iso_local(last.sent_at, tz) if last.sent_at else None},
                 "idle_days": idle, "decided_by": None, "error": None, "error_type": None, "model": deps.model,
@@ -76,6 +78,7 @@ def run(request: TrackRequest, deps: Deps) -> dict:
               "user_messages": sum(m["from_user"] for m in thread), "labeled_messages": sum(
                   bool(m["label"]) for m in thread), "participants": len(people), "busy_count": len(request.busy),
               "busy_with_details": sum(booking._has_details(b) for b in request.busy),
+              "busy_with_titles": sum(bool(b.title) for b in request.busy),
               "stall_after_days": request.stall_after_days, "model": deps.model,
               "rules_check": deps.rules_check.name, "rules_version": response["rules_version"],
               "rules_sent": request.rules is not None}
@@ -100,6 +103,7 @@ def run(request: TrackRequest, deps: Deps) -> dict:
                       "acceptance": evidence.get("acceptance"), "offered_by": evidence.get("offered_by"),
                       "accepted_by": evidence.get("accepted_by"), "length_source": evidence.get("length_source"),
                       "warnings_count": len(response["warnings"]), "reasons_count": len(response["reasons"]),
+                      "rules_warnings_count": len(response["rules_warnings"]),
                       "attempts": response["attempts"], "gemini_calls": usage["gemini_calls"],
                       "input_tokens": usage["input_tokens"], "output_tokens": usage["output_tokens"],
                       "thinking_tokens": usage["thinking_tokens"], "latency_ms": response["latency_ms"]}
@@ -194,6 +198,7 @@ def _agreed(request, deps, answer, thread, infos, people, tz, now, name, respons
                                   rules_check=deps.rules_check, rules=request.rules)
     response["checks"] += [c.as_dict() for c in cal.checks]
     response["warnings"] += cal.warnings
+    response["rules_warnings"] = cal.rules_warnings
     if cal.outcome == "completed":
         response.update(stage="completed", summary=f"The meeting on {label} has passed.")
     elif cal.outcome == "booked":

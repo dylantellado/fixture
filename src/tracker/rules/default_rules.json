@@ -1,0 +1,29 @@
+{
+  "version": "2.0",
+  "notes": [
+    "Default scheduling rules for every user (rules format version 2; the format is documented in rules.py and src/drafter/README.md). The web app stores each user's own rules and sends them with every draft; anything a user hasn't set comes from here.",
+    "Busy calendar events are never offered or accepted, whatever their tier. That rule is in code (slots.py) and can't be turned off here.",
+    "Version 2.0 gives the same results as 1.0: 8 AM-8 PM every day, 24 h notice, 15 min buffer, 30 min meetings, 14 days ahead; with no keywords, every event is Protected (blocked, with the buffer).",
+    "Change a default: edit this file, bump version, and note it in src/drafter/README.md."
+  ],
+  "weekly_hours": {
+    "mon": {"start": "08:00", "end": "20:00"},
+    "tue": {"start": "08:00", "end": "20:00"},
+    "wed": {"start": "08:00", "end": "20:00"},
+    "thu": {"start": "08:00", "end": "20:00"},
+    "fri": {"start": "08:00", "end": "20:00"},
+    "sat": {"start": "08:00", "end": "20:00"},
+    "sun": {"start": "08:00", "end": "20:00"}
+  },
+  "buffer_minutes": 15,
+  "min_notice_hours": 24,
+  "horizon_days": 14,
+  "default_meeting_minutes": 30,
+  "slot_step_minutes": 30,
+  "event_tiers": {
+    "fixed": [],
+    "protected": [],
+    "flexible": [],
+    "default": "protected"
+  }
+}

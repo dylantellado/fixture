@@ -143,6 +143,12 @@ class ActivityStore:
         return self._rows(f"FROM auto_drafts WHERE account = ? AND status IN ({marks}) ORDER BY updated_at DESC "
                           f"LIMIT ?", (account_key(email), *statuses, limit))
 
+    def updated_since(self, email: str, since: datetime, limit: int = 200) -> list[dict]:
+        """Rows changed since `since` (any status), newest first. thread_tracking.py looks here for
+        threads to start tracking: scheduling emails the auto-drafter saw, and drafts the user sent."""
+        return self._rows("FROM auto_drafts WHERE account = ? AND updated_at >= ? ORDER BY updated_at DESC LIMIT ?",
+                          (account_key(email), since.isoformat(timespec="seconds"), limit))
+
     def recent(self, email: str, limit: int = 20) -> list[dict]:
         """The latest outcomes, newest first, for "Fixture activity"."""
         return self.with_status(email, SHOWN, limit)

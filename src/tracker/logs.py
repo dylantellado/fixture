@@ -31,12 +31,12 @@ ALLOWED_FIELDS = {
     "fast_label",        # the label that settled the stage without a model call
     "model_state",       # what the model said: agreed, in_progress, ...
     "thread_length", "user_messages", "labeled_messages", "participants",
-    "busy_count", "busy_with_details",
+    "busy_count", "busy_with_details", "busy_with_titles",  # counts only; titles are never logged
     "idle_days", "stall_after_days",
     "checks_passed", "checks_failed", "failed_checks",  # failed_checks: names only
     "event_ready", "attendees",          # attendees: a count
     "acceptance", "offered_by", "accepted_by", "length_source",
-    "warnings_count", "reasons_count",
+    "warnings_count", "reasons_count", "rules_warnings_count",
     "attempts", "retry_reason", "gemini_calls", "gemini_code", "gemini_error",
     "input_tokens", "output_tokens", "thinking_tokens",
     "latency_ms", "gemini_ms",

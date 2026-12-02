@@ -10,7 +10,8 @@ calendar_checks()  checks the agreed meeting against the user's calendar and rul
   no_other_event_for_thread  no event Fixture created for this thread sits at another
                              time (it may need moving)
   calendar_checked_that_far  it ends before busy_until (the end of the busy times sent)
-  user_rules                 booking_rules.BookingRules on the request's rules
+  user_rules                 booking_rules.UserRules on the request's rules: hours, buffers by
+                             tier (blocks); notice and horizon only warn (rules_warnings)
 An event is returned only if every check passes.
 
 event_details()    keeps only what the thread supports: attendees are participants
@@ -30,7 +31,7 @@ from zoneinfo import ZoneInfo
 
 import mentions
 from agreement import Check
-from booking_rules import BookingRules
+from booking_rules import BookingRules, BusyTime
 from facts import Participant
 from times import Interval, format_interval, interval, iso_local
 
@@ -54,6 +55,7 @@ class CalendarResult:
     checks: list[Check]
     outcome: str  # "ready", "completed", "booked" or "needs_review"
     warnings: list[str] = field(default_factory=list)
+    rules_warnings: list[str] = field(default_factory=list)  # rules broken that the user may accept
 
 
 def _is_this_meeting(block, thread_id: str, people: set[str]) -> bool:
@@ -127,8 +129,10 @@ def calendar_checks(meeting: Interval, *, busy: list, busy_until: datetime | Non
                             f"Your busy times were only sent up to {busy_until.astimezone(tz):%a, %b} "
                             f"{busy_until.astimezone(tz).day}, so Fixture can't check {label}."))
 
+    # The rules see every busy time except this meeting's own event (which isn't a conflict).
+    ours = {id(b) for b in this}
     result = rules_check.check(meeting, rules, tz=tz, now=now,
-                               busy=[interval(b.start, b.end) for b in busy])
+                               busy=[BusyTime(interval(b.start, b.end), b.title) for b in busy if id(b) not in ours])
     checks.append(Check("user_rules", not result.problems,
                         "Breaks your rules: " + "; ".join(result.problems) if result.problems else result.detail))
 
@@ -141,7 +145,7 @@ def calendar_checks(meeting: Interval, *, busy: list, busy_until: datetime | Non
         outcome = "ready"
     else:
         outcome = "needs_review"
-    return CalendarResult(checks, outcome, warnings)
+    return CalendarResult(checks, outcome, warnings, result.warnings)
 
 
 # --- Event details --------------------------------------------------------------------

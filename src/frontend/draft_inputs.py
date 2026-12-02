@@ -9,7 +9,8 @@ needs a reply. Both:
   2. read Calendar for the user's booking horizon (their rules, or the
      drafter's default) across the checked calendars: free/busy times, event
      titles (only to find each event's tier; never sent to Gemini) and the
-     calendar's time zone (read-only; no attendees, places or descriptions);
+     calendar's time zone (read-only; the drafter gets no attendees, places
+     or descriptions);
   3. search Gmail for recent messages exchanged with the sender in the last
      ~10 other threads (read-only), cleaned the same way;
   4. add the classification (the auto-drafter's, or the cached one if it was
@@ -53,6 +54,12 @@ def busy_days(user_rules: dict | None) -> int:
         except (drafter_client.DrafterUnavailable, KeyError, TypeError):
             horizon = BUSY_DAYS
     return max(1, int(horizon))
+
+
+def drafter_event(event: dict) -> dict:
+    """An event as the drafter takes it: times, title (for tiers) and calendar label only.
+    Attendees, event ids and Fixture's marker are for the tracker; the drafter never needs them."""
+    return {k: event[k] for k in ("start", "end", "title", "calendar") if k in event}
 
 
 def cached_classification(cache: ClassificationCache, user_email: str, message_id: str) -> dict | None:
@@ -100,7 +107,7 @@ def request_draft(creds, cache: ClassificationCache, user: dict, thread: list[di
         "user": {"name": user.get("name") or "", "email": user["email"], "timezone": calendar["timezone"]},
         "busy": calendar["busy"],
         "busy_until": calendar["busy_until"],
-        "events": calendar.get("events", []),
+        "events": [drafter_event(e) for e in calendar.get("events", [])],
         "past_messages": past,
         "now": datetime.now(timezone.utc).isoformat(),
         "regenerate": regenerate,

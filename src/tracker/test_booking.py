@@ -1,5 +1,6 @@
-"""booking.py: calendar checks (booked only with event details), details kept only if the
-thread has them, and an event body with nothing internal in it."""
+"""booking.py: calendar checks (booked only with event details; the user's rules on every
+agreed time), details kept only if the thread has them, and an event body with nothing
+internal in it."""
 
 import json
 from datetime import datetime
@@ -7,7 +8,7 @@ from pathlib import Path
 
 import facts
 from booking import build_event, calendar_checks, event_details, safe_title
-from booking_rules import (RULES_FORMAT_VERSION, BusyTimesOnly, RulesResult, default_meeting_minutes,
+from booking_rules import (RULES_FORMAT_VERSION, RulesResult, UserRules, default_meeting_minutes,
                            rules_version)
 from conftest import NOW, NY, default_thread, dt
 from reader import ModelAnswer
@@ -31,7 +32,7 @@ def block(start, end, **details) -> BusyBlock:
 def run(busy=(), busy_until="2026-11-25T10:00:00-05:00", meeting=MEETING, rules_check=None, rules=None, now=NOW):
     return calendar_checks(meeting, busy=list(busy), busy_until=dt(busy_until) if busy_until else None,
                            thread_id="thread-1", people=PEOPLE, now=dt(now), tz=NY,
-                           rules_check=rules_check or BusyTimesOnly(), rules=rules)
+                           rules_check=rules_check or UserRules(), rules=rules)
 
 
 def passed(result) -> dict:
@@ -43,12 +44,25 @@ def detail(result, name) -> str:
 
 
 def test_a_free_time_is_ready():
-    result = run([block("2026-11-13T12:00:00-05:00", "2026-11-13T14:00:00-05:00")])  # touching is fine
-    assert result.outcome == "ready" and all(passed(result).values())
+    result = run([block("2026-11-13T11:00:00-05:00", "2026-11-13T13:00:00-05:00")])
+    assert result.outcome == "ready" and all(passed(result).values()) and result.rules_warnings == []
     assert [c.name for c in result.checks] == ["in_the_future", "not_on_calendar_yet", "no_clash",
                                                "no_other_event_for_thread", "calendar_checked_that_far",
                                                "user_rules"]
-    assert "Not checked yet" in detail(result, "user_rules")
+    assert detail(result, "user_rules").startswith("Follows your rules (v2.0)")
+
+
+def test_back_to_back_follows_the_buffer_and_the_events_tier():
+    touching = [block("2026-11-13T12:00:00-05:00", "2026-11-13T14:00:00-05:00", title="Gym")]
+    # The default buffer (15 min) applies around Protected events, the default tier.
+    result = run(touching)
+    assert result.outcome == "needs_review" and passed(result)["no_clash"] is True
+    assert detail(result, "user_rules") == ("Breaks your rules: it is within 15 minutes of a busy calendar "
+                                            "event (a Protected event)")
+    # A Flexible event gets no buffer, so back to back is fine; so is a buffer of 0.
+    flexible = {"event_tiers": {"fixed": [], "protected": [], "flexible": ["gym"], "default": "protected"}}
+    assert run(touching, rules=flexible).outcome == "ready"
+    assert run(touching, rules={"buffer_minutes": 0}).outcome == "ready"
 
 
 def test_fixtures_own_event_means_booked():

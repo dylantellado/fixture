@@ -6,7 +6,13 @@ drafter service for a calendar-aware reply shown in the browser.
 With the Gmail draft permission (gmail.compose), a background check
 (auto_drafts.py) stages a checked reply in Gmail drafts for each new email that
 needs one. Fixture never sends email. The dashboard shows what it did and what
-needs your attention. /settings is the rules checklist (days and hours, buffers,
+needs your attention.
+
+The same background check follows scheduling threads with the tracker service
+(thread_tracking.py) and the dashboard shows each thread's stage. When both sides
+agreed on a time, the user reviews the event and, with the optional calendar
+permission (calendar.events.owned), approves it: only then does Fixture add it to
+their primary calendar (calendar_writer.py), with no guests and no notifications. /settings is the rules checklist (days and hours, buffers,
 notice, event tiers): saved per user here, validated by the drafter, and sent
 with every draft request.
 
@@ -41,14 +47,17 @@ from starlette.middleware.sessions import SessionMiddleware
 
 import api_client
 import auto_drafts
+import calendar_writer
 import draft_inputs
 import drafter_client
 import google_data
 import live_labels
 import settings_form
+import thread_tracking
 from activity_store import ActivityStore
 from classification_cache import ClassificationCache
 from credential_store import CredentialStore
+from tracking_store import TrackingStore
 from user_settings import UserSettings
 
 # This file lives in src/frontend/, so the repo root is three levels up.
@@ -90,10 +99,14 @@ os.environ.setdefault("OAUTHLIB_INSECURE_TRANSPORT", "1")
 # Google adds "openid" and reorders scopes in its reply; don't treat that as an error.
 os.environ.setdefault("OAUTHLIB_RELAX_TOKEN_SCOPE", "1")
 
-# Everything the web app asks permission for. All read-only, except gmail.compose:
-# create Gmail drafts (Google shows it as "Manage drafts and send emails"; there is
-# no drafts-only permission). Fixture never sends; see gmail_writer.py. It's optional:
-# without it the app works read-only and nothing is drafted in Gmail.
+# Everything the web app asks permission for. All read-only, except two optional ones:
+#   gmail.compose           create Gmail drafts (Google shows it as "Manage drafts and send
+#                           emails"; there is no drafts-only permission). Fixture never
+#                           sends; see gmail_writer.py.
+#   calendar.events.owned   add a meeting the user approved to their primary calendar, the
+#                           narrowest permission that can; see calendar_writer.py. No guests,
+#                           no notifications, never without approval.
+# Without them the app works read-only: nothing is drafted in Gmail or added to Calendar.
 REQUIRED_SCOPES = [
     "https://www.googleapis.com/auth/calendar.readonly",
     "https://www.googleapis.com/auth/gmail.readonly",
@@ -104,7 +117,9 @@ SCOPES = [
     "https://www.googleapis.com/auth/userinfo.profile",
     *REQUIRED_SCOPES,
     auto_drafts.DRAFT_SCOPE,
+    calendar_writer.EVENTS_SCOPE,
 ]
+OPTIONAL_SCOPES = {auto_drafts.DRAFT_SCOPE, calendar_writer.EVENTS_SCOPE}
 # Turn the background auto-drafter off for this app (e.g. AUTO_DRAFT=off in .env; tests do).
 AUTO_DRAFT_ON = os.environ.get("AUTO_DRAFT", "on").strip().lower() not in {"off", "0", "false", "no"}
 
@@ -161,7 +176,10 @@ label_cache = ClassificationCache(DATA_DIR / "fixture.db")
 # Each user's rules and auto-draft switch, and what the auto-drafter did (ids and statuses only).
 user_settings = UserSettings(DATA_DIR / "fixture.db")
 activity = ActivityStore(DATA_DIR / "fixture.db")
-stores = auto_drafts.Stores(credentials=store, settings=user_settings, activity=activity, labels=label_cache)
+# Where each scheduling thread stands (ids, stages and agreed times; never email text).
+tracking = TrackingStore(DATA_DIR / "fixture.db")
+stores = auto_drafts.Stores(credentials=store, settings=user_settings, activity=activity, labels=label_cache,
+                            tracking=tracking)
 watcher = auto_drafts.Watcher(stores)
 
 
@@ -249,6 +267,7 @@ def home(request: Request):
             "calendar": calendar,
             "inbox": inbox,
             "auto": auto_draft_summary(creds, request.session["email"], inbox["items"]),
+            "tracking": tracking_summary(creds, request.session["email"], inbox["items"]),
             "notice": NOTICES.get(request.query_params.get("notice", "")),
         },
     )
@@ -325,6 +344,45 @@ def auto_draft_summary(creds, email: str, inbox_items: list[dict]) -> dict:
         "recent": [shown(r) for r in recent],
         "counts": counts,
     }
+
+
+# Order of the "Scheduling threads" card: what needs the user first.
+STAGE_ORDER = ["time_agreed", "needs_review", "waiting_on_me", "stalled", "waiting_on_them", "booked", "completed",
+               "cancelled"]
+
+
+def tracking_summary(creds, email: str, inbox_items: list[dict]) -> dict:
+    """What the dashboard shows about tracked threads: each one's stage, and what needs approval.
+
+    Rows hold ids, stages and agreed times; senders and subjects are read live from Gmail.
+    """
+    rows = []
+    for row in tracking.threads(email, 60):
+        stage = thread_tracking.shown_stage(row)
+        if stage in STAGE_ORDER or (stage is None and row["error_type"]):
+            rows.append({**row, "shown_stage": stage or "needs_review"})
+    rows.sort(key=lambda r: STAGE_ORDER.index(r["shown_stage"]))
+    rows = rows[:20]
+    known = {m["id"]: m for m in inbox_items}
+    missing = list({r["last_message_id"] for r in rows if r["last_message_id"]} - set(known))
+    if missing:
+        try:
+            known.update(google_data.fetch_email_headers(creds, missing))
+        except HttpError:
+            pass
+    can_book = calendar_writer.can_book(creds)
+    threads = []
+    for row in rows:
+        header = known.get(row["last_message_id"] or "", {})
+        threads.append({
+            **row, "stage_name": thread_tracking.STAGE_NAMES.get(row["shown_stage"], row["shown_stage"]),
+            "sender": header.get("sender") or "(email no longer in your inbox)", "subject": header.get("subject", ""),
+            "why": thread_tracking.why(row), "when": ago(row["tracked_at"] or row["updated_at"]),
+            "gmail_url": gmail_link(email, row["thread_id"]),
+            "approvable": row["shown_stage"] == "time_agreed" and not row["event_id"],
+        })
+    return {"threads": threads, "can_book": can_book,
+            "to_approve": sum(t["approvable"] for t in threads)}
 
 
 @app.get("/search")
@@ -467,7 +525,7 @@ def callback(request: Request):
     creds, granted = with_granted_scopes(flow.credentials)
 
     # Google lets people untick permissions. Reading Calendar and Gmail is required;
-    # Gmail drafts are optional (without them Fixture stays read-only).
+    # Gmail drafts and adding approved events are optional (without them Fixture stays read-only).
     if not set(REQUIRED_SCOPES) <= granted:
         return RedirectResponse("/?error=scopes")
 
@@ -488,9 +546,9 @@ def with_granted_scopes(creds: Credentials) -> tuple[Credentials, set[str]]:
     never asks for more than was granted.
     """
     granted = set(creds.granted_scopes or [])
-    if not granted:  # no list from Google: assume only the read-only permissions, never drafts
+    if not granted:  # no list from Google: assume only the read-only permissions, never a write one
         log.warning("sign-in: Google returned no granted scopes; assuming read-only")
-        granted = set(SCOPES) - {auto_drafts.DRAFT_SCOPE}
+        granted = set(SCOPES) - OPTIONAL_SCOPES
     info = json.loads(creds.to_json()) | {"scopes": sorted(granted)}
     return Credentials.from_authorized_user_info(info), granted
 
@@ -598,3 +656,66 @@ def dismiss(request: Request, message_id: str):
     if email and current_credentials(request) and re.fullmatch(GMAIL_ID, message_id):
         activity.dismiss(email, message_id)
     return RedirectResponse("/?notice=dismissed", status_code=303)
+
+
+# --- Tracked threads: review an agreed meeting, and add it to the calendar after approval ------
+
+# Messages for the tracking panel (static/tracking.js), by thread_tracking.TrackingError code.
+TRACKING_ERRORS = {
+    "signed_out": "Your Google sign-in expired. Reload the page and sign in again.",
+    "not_tracked": "Fixture isn't tracking that thread. Reload the page.",
+    "tracker_down": "The tracker service isn't reachable. Check that it's running (port 8004), then try again.",
+    "tracker_unavailable": "The tracker service couldn't check the thread one last time, so nothing was added. "
+                           "Try again in a moment.",
+    "tracker_error": "The tracker couldn't read this thread just now. Try again in a moment.",
+    "google_error": "Couldn't reach your Gmail or Google Calendar just now, so nothing was added. Try again.",
+    "thread_gone": "That thread is no longer in Gmail.",
+    "no_permission": "Fixture doesn't have permission to add events to your calendar. Click \"Allow calendar "
+                     "events\", tick that permission on Google's screen, then try again.",
+    "review_again": "This review expired or doesn't match the event anymore. Review it again before adding it.",
+    "confirm_rules": "This time breaks your notice or how-far-ahead rule. Tick the box to confirm, then add it.",
+    "already_added": "Fixture already added a meeting for this thread to your calendar, so it won't add another.",
+    "in_progress": "Fixture is already adding this meeting. Reload the page in a moment.",
+    "changed": "The thread or your calendar changed since you reviewed it, so nothing was added. Review it again.",
+}
+
+
+class TrackedThread(BaseModel):
+    thread_id: str = Field(pattern=GMAIL_ID)
+
+
+class ApproveEvent(TrackedThread):
+    fingerprint: str = Field(pattern=r"^[0-9a-f]{64}$")  # of the event the user reviewed
+    confirmed: bool = False  # the user ticked "add it anyway" for rule warnings (notice, how far ahead)
+
+
+def tracking_error(error: thread_tracking.TrackingError) -> JSONResponse:
+    return JSONResponse({"error": TRACKING_ERRORS.get(error.code, "Something went wrong."), "code": error.code},
+                        status_code=error.status)
+
+
+@app.post("/api/tracking/review")
+def tracking_review(request: Request, body: TrackedThread):
+    """Track one thread again with fresh data and return its stage, reasons and, when a time
+    was agreed, the event exactly as it would be added (held for approval). Writes nothing to Google."""
+    creds = current_credentials(request)
+    if not creds:
+        return JSONResponse({"error": TRACKING_ERRORS["signed_out"], "code": "signed_out"}, status_code=401)
+    try:
+        return thread_tracking.review(stores, creds, request.session["email"], body.thread_id)
+    except thread_tracking.TrackingError as error:
+        return tracking_error(error)
+
+
+@app.post("/api/tracking/approve")
+def tracking_approve(request: Request, body: ApproveEvent):
+    """The user approved the event they reviewed: add it to their primary calendar (no guests,
+    sendUpdates="none"), after a last check. The only route that writes to Google Calendar."""
+    creds = current_credentials(request)
+    if not creds:
+        return JSONResponse({"error": TRACKING_ERRORS["signed_out"], "code": "signed_out"}, status_code=401)
+    try:
+        return thread_tracking.approve(stores, creds, request.session["email"], body.thread_id, body.fingerprint,
+                                       body.confirmed)
+    except thread_tracking.TrackingError as error:
+        return tracking_error(error)

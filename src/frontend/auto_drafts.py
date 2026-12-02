@@ -28,6 +28,11 @@ each user, check_user():
        - the classifier, the drafter, Gemini or Gmail down     -> retried on the next
                                                                   check, 3 tries in all
 
+After each user's check, track_user() follows their scheduling threads with the
+tracker (thread_tracking.py): it saves each thread's stage for the dashboard and
+never writes to Google. A meeting is added to the calendar only from the
+dashboard, after the user approves it.
+
 Fixture never sends email: gmail_writer.py only creates, reads and deletes its
 own untouched drafts. Every draft it creates passed the drafter's checks.
 Logs hold an account hash prefix, Gmail ids, statuses and reason codes; never
@@ -52,10 +57,12 @@ import drafter_client
 import gmail_writer
 import google_data
 import live_labels
+import thread_tracking
 from activity_store import ActivityStore
 from api_client import LABELS
 from classification_cache import ClassificationCache, account_key
 from credential_store import CredentialStore
+from tracking_store import TrackingStore
 from user_settings import UserSettings
 
 log = logging.getLogger("fixture.autodraft")
@@ -88,6 +95,7 @@ class Stores:
     settings: UserSettings
     activity: ActivityStore
     labels: ClassificationCache
+    tracking: TrackingStore | None = None  # None: no thread tracking (the auto-draft tests run without it)
 
 
 def can_draft(creds) -> bool:
@@ -131,12 +139,34 @@ def _lock_for(email: str) -> threading.Lock:
 
 
 def check_all(stores: Stores) -> None:
-    """One check for every signed-in user. One user's failure never stops the others."""
+    """One check for every signed-in user: auto-drafts, then thread tracking. One failure never stops the rest."""
     for email in stores.credentials.emails():
-        try:
-            check_user(stores, email)
-        except Exception as error:  # the type only: messages could carry details
-            log.warning("auto-draft check failed account=%s error=%s", account_tag(email), type(error).__name__)
+        for job, name in ((check_user, "auto-draft"), (track_user, "tracking")):
+            try:
+                job(stores, email)
+            except Exception as error:  # the type only: messages could carry details
+                log.warning("%s check failed account=%s error=%s", name, account_tag(email), type(error).__name__)
+
+
+def track_user(stores: Stores, email: str) -> dict | None:
+    """Follow this user's scheduling threads (thread_tracking.py). Never writes to Google.
+
+    Runs for every signed-in user, with or without the Gmail draft permission. Returns
+    {"tracked", "failed"}, or None if tracking is off, there's no valid login, or a
+    check for this user is already running.
+    """
+    if stores.tracking is None:
+        return None
+    lock = _lock_for(email)
+    if not lock.acquire(blocking=False):
+        return None
+    try:
+        creds = load_credentials(stores, email)
+        if creds is None:
+            return None
+        return thread_tracking.track_threads(stores, creds, email)
+    finally:
+        lock.release()
 
 
 def check_user(stores: Stores, email: str) -> dict | None:
@@ -404,7 +434,8 @@ class Watcher:
         threading.Thread(target=self._check_one, args=(email,), name="auto-drafts-now", daemon=True).start()
 
     def _check_one(self, email: str) -> None:
-        try:
-            check_user(self.stores, email)
-        except Exception as error:
-            log.warning("auto-draft check failed account=%s error=%s", account_tag(email), type(error).__name__)
+        for job, name in ((check_user, "auto-draft"), (track_user, "tracking")):
+            try:
+                job(self.stores, email)
+            except Exception as error:
+                log.warning("%s check failed account=%s error=%s", name, account_tag(email), type(error).__name__)

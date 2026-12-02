@@ -6,7 +6,7 @@
 <main class="dashboard settings">
   <section class="intro">
     <h1>Settings</h1>
-    <p class="muted">Every reply Fixture drafts follows your rules. They're checked in code before a draft is shown or put in Gmail, and a busy calendar event is never offered, whatever its tier.</p>
+    <p class="muted">Every reply Fixture drafts follows your rules, and so does every meeting it asks you to approve for your calendar. They're checked in code, and a busy calendar event is never offered or booked over, whatever its tier. For a time both sides already agreed to, breaking your notice or how-far-ahead rule only asks you to confirm; your hours and buffers always block it.</p>
   </section>
 
   {% if notice %}<p class="notice" role="status">{{ notice }}</p>{% endif %}
@@ -93,7 +93,7 @@
 
     <section class="card settings-card">
       <header class="card-head"><h2>Event tiers</h2></header>
-      <p class="settings-help">Decide how Fixture treats the events already on your calendar. No tier is ever offered or booked over, and your calendar is never changed: tiers decide the buffer around an event and whether Fixture suggests moving it when nothing is free.</p>
+      <p class="settings-help">Decide how Fixture treats the events already on your calendar. No tier is ever offered or booked over, and Fixture never moves or changes your events: tiers decide the buffer around an event and whether Fixture suggests moving it when nothing is free.</p>
       {% for m in field_errors.get("tiers", []) %}<p class="settings-help"><span class="field-error">{{ m }}</span></p>{% endfor %}
       <div class="tiers">
         {% for tier, title, what, example in [

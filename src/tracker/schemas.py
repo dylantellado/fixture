@@ -62,6 +62,10 @@ class BusyBlock(BaseModel):
     fixture_thread_id: str = Field(default="", max_length=200)
     # Attendee and organizer email addresses of the event.
     attendees: list[str] = Field(default_factory=list, max_length=200)
+    # The event's title, used only to find its tier for the rules check (booking_rules.py):
+    # matched against the user's keywords in code, never sent to Gemini or logged.
+    # "" (no title, or a free/busy block) gets the default tier.
+    title: str = Field(default="", max_length=500)
 
 
 class TrackRequest(BaseModel):
@@ -118,6 +122,9 @@ class TrackResponse(BaseModel):
     event: dict | None = None  # a Google Calendar events.insert body; only when stage is time_agreed
     checks: list[CheckOut] = []
     warnings: list[str] = []
+    # Rules the agreed time breaks that the user may accept when approving (notice, how far
+    # ahead). The event is still returned; the web app shows these and asks to confirm.
+    rules_warnings: list[str] = []
     last_message: LastMessage | None = None
     idle_days: float | None = None  # days since the last message
     decided_by: Literal["code", "model_and_code"] | None = None

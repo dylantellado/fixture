@@ -151,6 +151,16 @@ def fetch_thread_and_drafts(creds: Credentials, thread_id: str) -> tuple[list[di
     return [format_thread_message(m) for m in messages if "DRAFT" not in m.get("labelIds", [])], drafts
 
 
+def fetch_thread_message_ids(creds: Credentials, thread_id: str) -> list[str]:
+    """The ids of a thread's messages (not drafts), oldest first. Cheap: no headers or bodies.
+
+    The tracker step uses it to see whether a tracked thread got a new message.
+    """
+    service = build("gmail", "v1", credentials=creds)
+    thread = service.users().threads().get(userId="me", id=thread_id, format="minimal").execute()
+    return [m.get("id", "") for m in thread.get("messages", []) if "DRAFT" not in m.get("labelIds", [])]
+
+
 def fetch_inbox_since(creds: Credentials, after: datetime, limit: int = 50) -> list[dict]:
     """Inbox messages received after `after`, newest first: [{"id", "thread_id"}] (ids only)."""
     service = build("gmail", "v1", credentials=creds)
@@ -177,22 +187,28 @@ def fetch_email_headers(creds: Credentials, message_ids: list[str]) -> dict[str,
 
 
 def fetch_calendar_context(creds: Credentials, days: int = 14) -> dict:
-    """Busy times and event titles for the next `days` days, and the user's time zone, for drafting a reply.
+    """Busy times and events for the next `days` days, and the user's time zone, for drafting a
+    reply (draft_inputs.py) and for tracking a thread (track_inputs.py).
 
     Read-only (calendar.readonly), across every calendar the user has checked
     (the same ones the dashboard shows, plus free/busy-only ones):
       busy    Calendar's free/busy query: start and end only. The authority on
               what's busy; every block is blocked whatever its tier.
-      events  the same calendars' events, with titles only (no attendees,
-              places or descriptions), so the drafter can find each event's
-              tier from the user's keywords. Calendars shared as free/busy
-              only have none; their busy times get the default tier.
+      events  the same calendars' busy events: title (for tiers), event id,
+              attendee and organizer addresses, and Fixture's private marker
+              (extendedProperties.private.fixtureThreadId) so the tracker can
+              tell that a meeting is already booked. No places or descriptions.
+              The drafter gets the titles only (draft_inputs.drafter_event).
+              Calendars shared as free/busy only have none; their busy times
+              get the default tier.
     Each item carries a calendar label ("0", "1", ...: its position in the list,
     never the calendar id, which is often an email address).
 
     Returns {"busy": [{"start", "end", "calendar"}], "events": [{"start", "end",
-    "title", "calendar"}], "busy_from", "busy_until", "timezone", "calendars":
-    number read, "unreadable": [names]}. Times are ISO strings with offsets.
+    "title", "calendar", "event_id", "attendees", "fixture_thread_id"}],
+    "busy_from", "busy_until", "timezone", "calendars": number read,
+    "unreadable": [names]}.
+    Times are ISO strings with offsets. Nothing here is logged or saved.
     """
     service = build("calendar", "v3", credentials=creds)
     calendars = [c for c in service.calendarList().list().execute().get("items", []) if c.get("selected")]
@@ -229,23 +245,30 @@ def fetch_calendar_context(creds: Credentials, days: int = 14) -> dict:
     # The drafter takes up to MAX_EVENTS; past that, the soonest are kept (later busy times still
     # count, from free/busy, with the default tier).
     events = sorted(events, key=lambda e: e["start"])[:MAX_EVENTS]
-    return {"busy": busy, "events": events, "busy_from": start.isoformat(), "busy_until": end.isoformat(),
-            "timezone": timezone_name, "calendars": len(readable), "unreadable": unreadable}
+    return {"busy": busy, "events": events, "busy_from": start.isoformat(),
+            "busy_until": end.isoformat(), "timezone": timezone_name, "calendars": len(readable),
+            "unreadable": unreadable}
 
 
 MAX_EVENT_PAGES = 10  # up to 2,500 events per calendar
 MAX_EVENTS = 5000  # in all: the drafter's limit (src/drafter/schemas.py)
 MAX_TITLE_CHARS = 200
+MAX_ATTENDEES = 200  # the tracker's limit per event
+MAX_EVENT_ID_CHARS = 200
+# The private extended property Fixture puts on the events it creates (calendar_writer.py):
+# the Gmail thread id. Private properties are visible only on the user's own copy of the event.
+FIXTURE_MARKER = "fixtureThreadId"
 
 
 def fetch_busy_events(service, calendar_id: str, start: datetime, end: datetime, timezone_name: str) -> list[dict]:
-    """One calendar's events that make the user busy, between start and end: [{"start", "end", "title"}]."""
+    """One calendar's events that make the user busy, between start and end (busy_event's dicts)."""
     found, page_token = [], None
     for _ in range(MAX_EVENT_PAGES):
         result = service.events().list(
             calendarId=calendar_id, timeMin=start.isoformat(), timeMax=end.isoformat(), singleEvents=True,
             maxResults=250, pageToken=page_token,
-            fields="items(summary,start,end,status,transparency,eventType,attendees(self,responseStatus)),"
+            fields="items(id,summary,start,end,status,transparency,eventType,"
+                   "attendees(email,self,responseStatus),organizer(email),extendedProperties(private)),"
                    "nextPageToken").execute()
         found += [e for e in (busy_event(item, timezone_name) for item in result.get("items", [])) if e]
         page_token = result.get("nextPageToken")
@@ -255,7 +278,9 @@ def fetch_busy_events(service, calendar_id: str, start: datetime, end: datetime,
 
 
 def busy_event(event: dict, timezone_name: str) -> dict | None:
-    """{"start", "end", "title"} for an event that makes the user busy, else None.
+    """{"start", "end", "title", "event_id", "attendees", "fixture_thread_id"} for an event that
+    makes the user busy, else None. attendees are lowercase addresses (attendees and organizer);
+    fixture_thread_id is the private marker Fixture puts on events it creates ("" if none).
 
     Skipped, as Calendar's free/busy does: cancelled events, events marked
     "free" (transparent), events the user declined, and working-location
@@ -282,7 +307,12 @@ def busy_event(event: dict, timezone_name: str) -> dict | None:
     start, end = moment(event.get("start", {})), moment(event.get("end", {}))
     if not start or not end:
         return None
-    return {"start": start, "end": end, "title": (event.get("summary") or "")[:MAX_TITLE_CHARS]}
+    people = [a.get("email", "") for a in event.get("attendees", [])] + [event.get("organizer", {}).get("email", "")]
+    attendees = sorted({p.strip().lower() for p in people if "@" in p})[:MAX_ATTENDEES]
+    marker = event.get("extendedProperties", {}).get("private", {}).get(FIXTURE_MARKER, "")
+    return {"start": start, "end": end, "title": (event.get("summary") or "")[:MAX_TITLE_CHARS],
+            "event_id": (event.get("id") or "")[:MAX_EVENT_ID_CHARS], "attendees": attendees,
+            "fixture_thread_id": marker[:MAX_EVENT_ID_CHARS]}
 
 
 # A plain email address, safe to put inside a Gmail search query.
