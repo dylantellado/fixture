@@ -1,0 +1,17 @@
+[project]
+name = "tracker"
+version = "0.1.0"
+description = "tracker service: follows one scheduling thread to a booked meeting; every booking is checked in code"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.162.0",
+    "google-genai>=2.34.0,<3",  # same major version as the classifier and drafter
+    "httpx>=0.28.1",
+    "tzdata>=2025.2",
+    "uvicorn[standard]>=0.54.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
