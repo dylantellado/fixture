@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 import slots
-from conftest import NY, dt, interval, make_cal
+from conftest import NY, dt, interval, make_cal, weekly
 
 
 def allowed(cal, start, end):
@@ -56,11 +56,11 @@ def test_working_hours_in_the_users_zone():
     assert allowed(cal, "2026-11-12T09:00:00-08:00", "2026-11-12T09:30:00-08:00")
     # 6 PM in Los Angeles is 9 PM in New York: outside the user's hours.
     assert slots.check_time(dt("2026-11-12T18:00:00-08:00"), dt("2026-11-12T18:30:00-08:00"), cal) == [
-        "it is outside working hours"]
+        "it is outside your hours for that day"]
 
 
-def test_working_days_can_exclude_weekends():
-    cal = make_cal(working_days=["mon", "tue", "wed", "thu", "fri"])
+def test_days_off_can_exclude_weekends():
+    cal = make_cal(weekly_hours=weekly(days=("mon", "tue", "wed", "thu", "fri")))
     assert not allowed(cal, "2026-11-14T10:00:00-05:00", "2026-11-14T10:30:00-05:00")  # Saturday
     assert allowed(cal, "2026-11-13T10:00:00-05:00", "2026-11-13T10:30:00-05:00")  # Friday
     assert all(s.start.astimezone(ZoneInfo(NY)).weekday() < 5 for s in slots.free_slots(cal, 30))

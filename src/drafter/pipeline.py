@@ -5,9 +5,10 @@ same function (or the endpoint) for each new email that needs a reply.
 
   1. Classification: use the one sent, or ask the classifier. No reply needed
      (or the user sent the email) -> status no_reply_needed, no Gemini call.
-  2. Rules and calendar (rules.py, slots.py): free slots and windows for the
-     meeting length. Nothing free for an email that needs times offered ->
-     status no_free_time, no Gemini call.
+  2. Rules and calendar (rules.py, tiers.py, slots.py): free slots and windows
+     for the meeting length. Nothing free for an email that needs times
+     offered -> status no_free_time, no Gemini call, with suggestions of
+     Flexible (then Protected) events the user could move.
   3. Context (context.py): the 5 most relevant past emails with the sender.
   4. Draft (draft.py): one Gemini call.
   5. Check (checker.py). If any check fails, draft once more with the failures
@@ -28,6 +29,7 @@ import checker
 import context as context_module
 import draft
 import slots
+import tiers
 from classifier_client import ClassifierUnavailable
 from gemini import GeminiError
 from rules import NoStoredRules, RulesStore, describe, rules_for
@@ -60,6 +62,12 @@ def _time_out(interval: slots.Interval | None, tz: ZoneInfo) -> dict | None:
             "label": slots.format_interval(interval, tz)}
 
 
+def _suggestion_out(suggestion: tiers.Suggestion, tz: ZoneInfo) -> dict:
+    event = suggestion.event
+    return {"tier": event.tier, "title": event.title, **_time_out(event.interval, tz),
+            "needs_approval": suggestion.needs_approval, "opens": [_time_out(t, tz) for t in suggestion.opens]}
+
+
 def run(request: DraftRequest, deps: Deps) -> dict:
     """Draft a reply to request.thread[request.target_index]. Returns a DraftResponse dict.
 
@@ -74,13 +82,15 @@ def run(request: DraftRequest, deps: Deps) -> dict:
     target = thread[target_index]
 
     response = {"status": "error", "draft_text": "", "action": None, "offered_times": [], "accepted_time": None,
-                "confirmed_time": None, "checks": [], "context_used": [], "warnings": [], "error": None,
+                "confirmed_time": None, "checks": [], "context_used": [], "warnings": [], "move_suggestions": [],
+                "error": None,
                 "error_type": None, "label": None, "needs_response": None, "meeting_minutes": None,
                 "model": deps.model, "rules_version": rules.version, "attempts": 0, "latency_ms": 0,
                 "usage": {"gemini_calls": 0, "input_tokens": 0, "output_tokens": 0, "thinking_tokens": 0,
                           "embedding_tokens": 0, "classifier_called": False}}
     fields = {"event": "draft", "message_id": request.message_id or None, "thread_length": len(thread),
-              "busy_count": len(request.busy), "past_messages": len(request.past_messages), "model": deps.model,
+              "busy_count": len(request.busy), "event_count": len(request.events),
+              "past_messages": len(request.past_messages), "model": deps.model,
               "embedding_model": deps.embedding_model, "rules_version": rules.version,
               "rules_custom": "+" in rules.version}
 
@@ -99,7 +109,8 @@ def run(request: DraftRequest, deps: Deps) -> dict:
                       "checks_failed": sum(not c["passed"] for c in checks),
                       "failed_checks": [c["name"] for c in checks if not c["passed"]] or None,
                       "context_used": sum(c["cited"] for c in response["context_used"]),
-                      "warnings_count": len(response["warnings"]), "latency_ms": response["latency_ms"],
+                      "warnings_count": len(response["warnings"]),
+                      "suggestions": len(response["move_suggestions"]), "latency_ms": response["latency_ms"],
                       "gemini_calls": usage["gemini_calls"], "input_tokens": usage["input_tokens"],
                       "output_tokens": usage["output_tokens"], "thinking_tokens": usage["thinking_tokens"],
                       "embedding_tokens": usage["embedding_tokens"]}
@@ -134,9 +145,10 @@ def run(request: DraftRequest, deps: Deps) -> dict:
     if not needs_response:
         return finish("no_reply_needed")
 
-    # 2. Rules and calendar.
-    cal = slots.Calendar(busy=slots.merge_busy([(b.start, b.end) for b in request.busy]), rules=rules, now=now,
-                         tz=tz, busy_until=request.busy_until)
+    # 2. Rules and calendar. Every busy block is blocked; event titles only set tiers (buffers, suggestions).
+    cal, blocks, events = tiers.build_calendar(
+        [(b.start, b.end, b.calendar) for b in request.busy],
+        [(e.start, e.end, e.title, e.calendar) for e in request.events], rules, now, tz, request.busy_until)
     bodies = [m["body"] for m in reversed(thread)]  # most recent first
     minutes, minutes_source = slots.meeting_minutes(bodies, rules.default_meeting_minutes)
     all_slots = slots.free_slots(cal, minutes)
@@ -155,6 +167,8 @@ def run(request: DraftRequest, deps: Deps) -> dict:
         response["warnings"].append(
             f"No free {minutes}-minute time in the next {rules.horizon_days} days fits your rules "
             f"({describe(rules)}).")
+        response["move_suggestions"] = [_suggestion_out(s, tz) for s in
+                                        tiers.move_suggestions(cal, blocks, events, minutes)]
         return finish("no_free_time")
 
     # 3. Context.

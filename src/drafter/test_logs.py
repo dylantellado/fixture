@@ -20,7 +20,8 @@ from gemini import GeminiError
 client = TestClient(main.app)
 S2 = "Wed, Nov 11, 10:00–10:30 AM EST"
 S4 = "Thu, Nov 12, 10:00–10:30 AM EST"
-SECRETS = ["SECRET", "secret-sender", "secret-user", "Sam Rivera", "analyst role", "Nov 11", "10:00"]
+SECRETS = ["SECRET", "secret-sender", "secret-user", "Sam Rivera", "analyst role", "Nov 11", "10:00", "secret-keyword",
+           "gym"]
 
 
 def secret_request(**changes):
@@ -32,6 +33,12 @@ def secret_request(**changes):
     request["classification"]["reason"] = "SECRET-REASON"
     request["past_messages"] = [{"id": "p1", "from": "secret-sender@example.com", "subject": "SECRET-PAST-SUBJECT",
                                  "body": "SECRET-PAST-BODY coffee", "date": "Mon, 02 Nov 2026 09:00:00 -0500"}]
+    # A calendar event title and the user's own keywords are private too.
+    request["events"] = [{"start": "2026-11-10T09:00:00-05:00", "end": "2026-11-10T17:00:00-05:00",
+                          "title": "SECRET-EVENT gym", "calendar": "0"}]
+    request["busy"][0]["calendar"] = "0"
+    request["rules"] = {"event_tiers": {"fixed": ["secret-keyword"], "protected": [], "flexible": ["gym"],
+                                        "default": "protected"}}
     return request
 
 
@@ -74,7 +81,7 @@ def test_successful_draft_logs_counts_only(caplog):
     assert line["status"] == "drafted" and line["label"] == "new_request" and line["offered_count"] == 2
     assert line["checks_passed"] == 7 and line["checks_failed"] == 0 and line["attempts"] == 1
     assert line["input_tokens"] == 1000 and line["embedding_tokens"] > 0 and line["context_used"] == 1
-    assert line["model"] == "gemini-test" and line["rules_version"] == "1.0" and line["severity"] == "INFO"
+    assert line["model"] == "gemini-test" and line["rules_version"].startswith("2.0+") and line["rules_custom"] and line["severity"] == "INFO"
 
 
 def test_failed_checks_log_names_not_details(caplog):
@@ -126,3 +133,15 @@ def test_formatter_drops_unknown_fields():
     line = json.loads(logs.JsonFormatter().format(record))
     assert line["event"] == "draft" and line["status"] == "drafted"
     assert "draft_text" not in line and "subject" not in line
+
+
+def test_no_free_time_with_suggestions_logs_counts_only(caplog):
+    request = secret_request(busy=[{"start": "2026-11-09T00:00:00-05:00", "end": "2026-11-24T00:00:00-05:00",
+                                    "calendar": "0"}])
+    request["events"] = [{"start": "2026-11-09T00:00:00-05:00", "end": "2026-11-24T00:00:00-05:00",
+                          "title": "SECRET-EVENT gym", "calendar": "0"}]
+    response, lines, raw = capture(caplog, request)
+    body = response.json()
+    assert body["status"] == "no_free_time" and body["move_suggestions"][0]["title"] == "SECRET-EVENT gym"
+    assert_no_secrets(raw)
+    assert draft_line(lines)["suggestions"] == 1

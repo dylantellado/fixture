@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 import main
 import pipeline
 from classifier_client import ClassifierUnavailable
-from conftest import FakeClassifier, FakeEmbedder, FakeGemini, base_request, offer_answer
+from conftest import FakeClassifier, FakeEmbedder, FakeGemini, base_request, offer_answer, tiers, weekly
 from gemini import GeminiError
 
 client = TestClient(main.app)
@@ -32,7 +32,7 @@ def post(request, gemini=None, embedder=None, classifier=None):
 
 def test_health():
     body = client.get("/health").json()
-    assert body["status"] == "ok" and body["rules_version"] == "1.0" and "model" in body
+    assert body["status"] == "ok" and body["rules_version"] == "2.0" and "model" in body
 
 
 def test_a_checked_draft_is_returned():
@@ -43,7 +43,7 @@ def test_a_checked_draft_is_returned():
     assert body["offered_times"][0]["start"] == "2026-11-11T10:00:00-05:00"
     assert all(c["passed"] for c in body["checks"]) and len(body["checks"]) == 7
     assert body["label"] == "new_request" and body["meeting_minutes"] == 30
-    assert body["model"] == "gemini-test" and body["rules_version"] == "1.0"
+    assert body["model"] == "gemini-test" and body["rules_version"] == "2.0"
     assert body["usage"]["gemini_calls"] == 1 and body["usage"]["input_tokens"] == 1000
     assert gemini.calls[0]["temperature"] == pipeline.TEMPERATURE
     assert f"S2: {S2}" in gemini.calls[0]["user"] and f"S1: {S1}" in gemini.calls[0]["user"]
@@ -130,8 +130,8 @@ def test_regenerate_uses_a_higher_temperature():
 
 def test_rule_overrides_change_the_slots_and_version():
     gemini = FakeGemini(offer_answer("S1", labels=["Wed, Nov 11, 10:00–10:30 AM EST"]))
-    body = post(base_request(rules={"working_hours": {"start": "09:00", "end": "12:00"}}), gemini).json()
-    assert body["status"] == "drafted" and body["rules_version"].startswith("1.0+")
+    body = post(base_request(rules={"weekly_hours": weekly("09:00", "12:00")}), gemini).json()
+    assert body["status"] == "drafted" and body["rules_version"].startswith("2.0+")
     slots_section = gemini.calls[0]["user"].split("ALLOWED SLOTS (the only")[1].split("FREE WINDOWS")[0]
     assert "S1: Wed, Nov 11, 10:00–10:30 AM EST" in slots_section
     assert "PM" not in slots_section  # nothing after noon
@@ -140,7 +140,8 @@ def test_rule_overrides_change_the_slots_and_version():
 
 @pytest.mark.parametrize("changes", [
     {"rules": {"never_offer_busy": False}},
-    {"rules": {"working_hours": {"start": "20:00", "end": "08:00"}}},
+    {"rules": {"weekly_hours": weekly("20:00", "08:00")}},
+    {"rules": {"working_hours": {"start": "09:00", "end": "17:00"}}},  # the version 1 name
 ])
 def test_invalid_rules_are_422(changes):
     response = post(base_request(**changes))
@@ -242,3 +243,75 @@ def test_past_emails_are_ranked_and_cited():
     assert used["p1"]["cited"] and used["p1"]["why"] == "Prefers mornings"
     assert not used["p2"]["cited"] and used["p2"]["why"].startswith("Ranked #")
     assert "zzz" not in used
+
+
+# --- Event tiers and the user's rules in /draft -------------------------------------------
+
+def test_event_titles_set_tiers_but_never_reach_the_model():
+    # Busy Tue 9-5 is the user's "Gym" (Flexible): the 5:00 PM slot right after it becomes allowed.
+    request = base_request(busy=[{"start": "2026-11-10T09:00:00-05:00", "end": "2026-11-10T17:00:00-05:00",
+                                  "calendar": "0"}],
+                           events=[{"start": "2026-11-10T09:00:00-05:00", "end": "2026-11-10T17:00:00-05:00",
+                                    "title": "Gym MARKER-TITLE", "calendar": "0"}],
+                           rules={"event_tiers": tiers(flexible=["gym"])})
+    gemini = FakeGemini(offer_answer("S2", "S4", labels=["Tue, Nov 10, 5:00–5:30 PM EST", S2]))
+    body = post(request, gemini).json()
+    prompt = gemini.calls[0]["user"] + gemini.calls[0]["system"]
+    assert "S1: Tue, Nov 10, 5:00–5:30 PM EST" in prompt  # no buffer after a Flexible event
+    assert "MARKER-TITLE" not in prompt and "Gym" not in prompt
+    assert body["rules_version"].startswith("2.0+")
+
+
+def test_no_free_time_suggests_moving_a_flexible_event():
+    request = base_request(
+        busy=[{"start": "2026-11-09T00:00:00-05:00", "end": "2026-11-24T00:00:00-05:00", "calendar": "0"}],
+        events=[{"start": "2026-11-09T00:00:00-05:00", "end": "2026-11-13T00:00:00-05:00", "title": "Practice block",
+                 "calendar": "0"},
+                {"start": "2026-11-13T00:00:00-05:00", "end": "2026-11-24T00:00:00-05:00", "title": "Study block",
+                 "calendar": "0"}],
+        rules={"event_tiers": tiers(fixed=["practice"], flexible=["study block"])})
+    body = post(request, FakeGemini()).json()
+    assert body["status"] == "no_free_time" and body["draft_text"] == ""
+    [suggestion] = body["move_suggestions"]
+    assert suggestion["title"] == "Study block" and suggestion["tier"] == "flexible"
+    assert suggestion["needs_approval"] is False and suggestion["opens"]
+    assert suggestion["opens"][0]["start"] == "2026-11-13T08:00:00-05:00"  # Fri, the first allowed time once moved
+
+
+def test_bad_calendar_labels_are_422():
+    # Labels group a calendar's blocks and events; a real calendar id (often an email address) is refused.
+    request = base_request(busy=[{"start": "2026-11-10T09:00:00-05:00", "end": "2026-11-10T17:00:00-05:00",
+                                  "calendar": "sam.rivera@example.edu"}])
+    assert post(request).status_code == 422
+
+
+def test_rules_defaults():
+    body = client.get("/rules/defaults").json()
+    assert body["rules_version"] == "2.0" and body["rules"]["version"] == "2.0"
+    assert body["rules"]["weekly_hours"]["mon"] == {"start": "08:00", "end": "20:00"}
+    assert body["limits"]["buffer_minutes"] == {"min": 0, "max": 180, "unit": "minutes",
+                                                "label": "Buffer between meetings"}
+    assert body["tiers"] == ["fixed", "protected", "flexible"] and body["description"].startswith("8:00 AM-8:00 PM")
+
+
+def test_rules_validate_gives_the_canonical_rules_and_the_version_drafts_will_report():
+    user_rules = {"buffer_minutes": 10, "event_tiers": tiers(fixed=["Practice"], flexible=["gym", "GYM"])}
+    body = client.post("/rules/validate", json={"rules": user_rules}).json()
+    assert body["valid"] is True and body["errors"] == []
+    assert body["rules"] == {"buffer_minutes": 10, "event_tiers": tiers(fixed=["practice"], flexible=["gym"])}
+    assert body["effective"]["horizon_days"] == 14 and body["effective"]["version"] == body["rules_version"]
+    drafted = post(base_request(rules=body["rules"])).json()
+    assert drafted["rules_version"] == body["rules_version"]
+
+
+def test_rules_validate_lists_every_problem():
+    body = client.post("/rules/validate", json={"rules": {"buffer_minutes": 999, "horizon_days": "soon",
+                                                          "weekly_hours": weekly("17:00", "09:00")}}).json()
+    assert body["valid"] is False and body["rules"] is None
+    fields = {e["field"] for e in body["errors"]}
+    assert {"buffer_minutes", "horizon_days", "weekly_hours.mon", "weekly_hours.sun"} <= fields
+
+
+@pytest.mark.parametrize("payload", [{"rules": "fast"}, {"rules": ["mon"]}, {}])
+def test_rules_validate_needs_an_object(payload):
+    assert client.post("/rules/validate", json=payload).status_code == 422

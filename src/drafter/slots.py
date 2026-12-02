@@ -2,9 +2,12 @@
 
 The one rule that decides everything is check_time(): a meeting from start to end
 is allowed only if it
-  - doesn't overlap a busy calendar event (never; this can't be turned off),
-  - isn't within buffer_minutes of a busy event,
-  - fits inside the working hours, on a working day, in the user's time zone,
+  - doesn't overlap a busy calendar event, whatever its tier (never; this can't
+    be turned off),
+  - isn't within buffer_minutes of a busy event that gets the buffer (Fixed and
+    Protected events, and busy times with no title when the default tier is one
+    of those; see tiers.py; Flexible events get none),
+  - fits inside that weekday's hours (weekly_hours), in the user's time zone,
   - starts at least min_notice_hours from now,
   - ends inside the horizon (horizon_days from now, and never after the end of
     the period the busy times cover).
@@ -14,8 +17,8 @@ check_time() again on whatever the model offered or accepted.
 
 Time zones: all arithmetic and comparisons are on UTC datetimes. The user's time
 zone (an IANA name such as "America/New_York") is only used to build each day's
-working window and to format times, so days with a daylight-saving change still
-get 8:00-20:00 local time.
+window and to format times, so days with a daylight-saving change still get
+their hours (e.g. 8:00-20:00) in local time.
 """
 
 import re
@@ -52,7 +55,12 @@ def to_utc(moment: datetime) -> datetime:
 
 def merge_busy(busy: list[tuple[datetime, datetime]]) -> list[Interval]:
     """Busy intervals in UTC, sorted, with overlapping or touching ones merged. Empty ones are dropped."""
-    intervals = sorted(Interval(to_utc(s), to_utc(e)) for s, e in busy if to_utc(e) > to_utc(s))
+    return merge_intervals([Interval(to_utc(s), to_utc(e)) for s, e in busy])
+
+
+def merge_intervals(intervals: list[Interval]) -> list[Interval]:
+    """Sorted, with overlapping or touching intervals merged. Empty ones are dropped."""
+    intervals = sorted(i for i in intervals if i.end > i.start)
     merged: list[Interval] = []
     for interval in intervals:
         if merged and interval.start <= merged[-1].end:
@@ -65,13 +73,23 @@ def merge_busy(busy: list[tuple[datetime, datetime]]) -> list[Interval]:
 
 @dataclass(frozen=True)
 class Calendar:
-    """Everything the rules need to judge a time: busy intervals, rules, now, time zone, horizon."""
+    """Everything the rules need to judge a time: busy intervals, rules, now, time zone, horizon.
+
+    busy is every busy time (all tiers, merged): never offered. buffered is the
+    part of it that gets buffer_minutes around it (tiers.py builds both); None
+    means all of busy, as when there are no tiers.
+    """
 
     busy: list[Interval]
     rules: Rules
     now: datetime
     tz: ZoneInfo
     busy_until: datetime | None = None  # end of the period the busy list covers, if known
+    buffered: list[Interval] | None = None
+
+    @property
+    def buffer_sources(self) -> list[Interval]:
+        return self.busy if self.buffered is None else self.buffered
 
     @property
     def earliest(self) -> datetime:
@@ -84,10 +102,10 @@ class Calendar:
         return min(end, to_utc(self.busy_until)) if self.busy_until else end
 
     def working_window(self, day: date) -> Interval | None:
-        """The working hours on this local date, in UTC, or None if it isn't a working day."""
-        if WEEKDAYS[day.weekday()] not in self.rules.working_days:
+        """That weekday's hours on this local date, in UTC, or None if the user takes no meetings that day."""
+        hours = self.rules.weekly_hours.for_day(WEEKDAYS[day.weekday()])
+        if hours is None:
             return None
-        hours = self.rules.working_hours
         start = datetime.combine(day, hours.start_time(), tzinfo=self.tz)
         # end_minutes can be 24:00, so build the end from midnight plus minutes (wall-clock).
         midnight = datetime.combine(day, datetime.min.time(), tzinfo=self.tz)
@@ -114,14 +132,14 @@ def check_time(start: datetime, end: datetime, cal: Calendar) -> list[str]:
         problems.append("it overlaps a busy calendar event")
     else:
         buffer = timedelta(minutes=rules.buffer_minutes)
-        if any(meeting.overlaps(Interval(b.start - buffer, b.end + buffer)) for b in cal.busy):
+        if buffer and any(meeting.overlaps(Interval(b.start - buffer, b.end + buffer)) for b in cal.buffer_sources):
             problems.append(f"it is within {rules.buffer_minutes} minutes of a busy calendar event")
     local_day = start.astimezone(cal.tz).date()
     window = cal.working_window(local_day)
     if window is None:
-        problems.append("it is not on a working day")
+        problems.append("it is on a day you don't take meetings")
     elif not (window.start <= start and end <= window.end):
-        problems.append("it is outside working hours")
+        problems.append("it is outside your hours for that day")
     if start < cal.earliest:
         problems.append(f"it starts less than {rules.min_notice_hours:g} hours from now")
     if end > cal.horizon_end:
@@ -159,12 +177,13 @@ def free_slots(cal: Calendar, minutes: int) -> list[Interval]:
 def free_windows(cal: Calendar, minutes: int) -> list[Interval]:
     """Maximal stretches of allowed time at least `minutes` long (for judging the sender's proposals).
 
-    Each is a working window, cut by the notice period, the horizon, and busy
-    events plus their buffer. Any meeting of that length entirely inside one is
-    allowed by check_time().
+    Each is a day's window, cut by the notice period, the horizon, busy events,
+    and the buffer around those that get one. Any meeting of that length
+    entirely inside one is allowed by check_time().
     """
     buffer = timedelta(minutes=cal.rules.buffer_minutes)
-    blocked = [Interval(b.start - buffer, b.end + buffer) for b in cal.busy]
+    blocked = merge_intervals(list(cal.busy) + [Interval(b.start - buffer, b.end + buffer)
+                                                for b in cal.buffer_sources])
     windows = []
     for day in cal.local_days():
         window = cal.working_window(day)

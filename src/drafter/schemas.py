@@ -59,16 +59,39 @@ class TimeRange(BaseModel):
     end: AwareDatetime
 
 
+# A short label that groups a calendar's busy blocks with its events ("0", "1", ...).
+# Never a real calendar id: those are often email addresses.
+CALENDAR_LABEL = r"^[A-Za-z0-9_-]{0,20}$"
+
+
+class BusyBlock(TimeRange):
+    """A busy time from Calendar's free/busy query. Never offered, whatever its tier."""
+
+    calendar: str = Field(default="", pattern=CALENDAR_LABEL)
+
+
+class CalendarEvent(TimeRange):
+    """A calendar event with its title, used only to find its tier (tiers.py).
+
+    The title is matched against the user's keywords in code; it never goes to
+    Gemini and is never logged.
+    """
+
+    title: str = Field(default="", max_length=500)
+    calendar: str = Field(default="", pattern=CALENDAR_LABEL)
+
+
 class DraftRequest(BaseModel):
     thread: list[Message] = Field(min_length=1, max_length=100)
     target_index: int = Field(ge=0)
     user: User
     classification: Classification | None = None  # missing: the drafter asks the classifier
-    busy: list[TimeRange] = Field(default_factory=list, max_length=5000)
+    busy: list[BusyBlock] = Field(default_factory=list, max_length=5000)
     busy_until: AwareDatetime | None = None  # end of the period `busy` covers; nothing later is offered
+    events: list[CalendarEvent] = Field(default_factory=list, max_length=5000)  # titles, for tiers only
     past_messages: list[PastMessage] = Field(default_factory=list, max_length=100)
     now: AwareDatetime | None = None  # default: the server's clock
-    rules: dict | None = None  # overrides for this draft only (see rules.py)
+    rules: dict | None = None  # the user's rules (format in rules.py); the web app sends its stored ones
     regenerate: bool = False  # a "try again" click: a bit more variety
     message_id: str = Field(default="", max_length=200)  # only used in logs
 
@@ -83,6 +106,18 @@ class TimeOut(BaseModel):
     start: str  # ISO 8601 in the user's time zone
     end: str
     label: str  # e.g. "Tue, Nov 17, 2:00–2:30 PM EST"
+
+
+class MoveSuggestion(BaseModel):
+    """An event the user could move to free time (no_free_time only). Advice for the user, never in a draft."""
+
+    tier: str  # flexible or protected
+    title: str  # the event's title, as the caller sent it
+    start: str
+    end: str
+    label: str
+    needs_approval: bool  # Protected events: only if the user approves moving it
+    opens: list[TimeOut]  # times that moving it would free (allowed by every other rule)
 
 
 class CheckOut(BaseModel):
@@ -108,6 +143,7 @@ class DraftResponse(BaseModel):
     checks: list[CheckOut] = []
     context_used: list[ContextOut] = []
     warnings: list[str] = []
+    move_suggestions: list[MoveSuggestion] = []
     error: str | None = None  # a short, safe description when status is "error"
     error_type: str | None = None
     label: str | None = None

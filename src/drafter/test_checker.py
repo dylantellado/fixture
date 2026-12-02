@@ -48,7 +48,7 @@ def test_offering_a_time_too_soon_or_too_late_fails():
     late = interval("2026-11-11T20:00:00-05:00", "2026-11-11T20:30:00-05:00")  # after 8 PM
     check = run(offer("Hi", (tomorrow_early, late)))["offered_times_allowed"]
     assert not check.passed
-    assert "less than 24 hours" in check.detail and "outside working hours" in check.detail
+    assert "less than 24 hours" in check.detail and "outside your hours for that day" in check.detail
 
 
 def test_accepting_a_busy_time_fails_and_a_free_one_passes():

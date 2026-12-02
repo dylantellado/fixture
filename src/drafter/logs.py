@@ -31,7 +31,7 @@ ALLOWED_FIELDS = {
     "label", "needs_response",
     "classification_source",  # request (sent by the caller) or classifier (called here)
     "action",            # what the draft does: offer_times, accept_time, ...
-    "thread_length", "busy_count", "past_messages", "context_used", "context_method",
+    "thread_length", "busy_count", "event_count", "past_messages", "context_used", "context_method",
     "meeting_minutes", "meeting_minutes_source",
     "allowed_slots",     # candidate slots offered to the model
     "free_windows",
@@ -42,6 +42,7 @@ ALLOWED_FIELDS = {
     "latency_ms", "classify_ms", "context_ms", "gemini_ms",
     "model", "embedding_model", "project", "location", "thinking_budget", "temperature",
     "rules_version", "rules_custom", "warnings_count",
+    "suggestions",       # how many events no_free_time suggests moving (never their titles)
     "gemini_code", "classifier_url_kind",
 }
 
