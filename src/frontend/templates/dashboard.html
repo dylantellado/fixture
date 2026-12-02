@@ -5,7 +5,7 @@
 <main class="dashboard">
   <section class="intro">
     <h1>Welcome, {{ user.name.split(' ')[0] }}.</h1>
-    <p class="muted">Fixture is connected to your Google account: it reads your Calendar and Gmail{% if auto.can_draft %}, and can create Gmail drafts (it never sends email){% endif %}. It never changes your calendar.</p>
+    <p class="muted">Fixture is connected to your Google account: it reads your Calendar and Gmail{% if auto.can_draft %}, and can create Gmail drafts (it never sends email){% endif %}. {% if tracking.can_book %}It adds a meeting to your calendar only after you approve it, and never invites or notifies anyone.{% else %}It never changes your calendar.{% endif %}</p>
     <div class="status-row">
       {% for label, data in [("Google Calendar", calendar), ("Gmail", inbox)] %}
       <span class="status {{ 'status-error' if data.error else 'status-ok' }}">
@@ -72,6 +72,47 @@
           <span class="date">{{ a.when }}</span>
           <a class="link" href="{{ a.gmail_url }}" target="_blank" rel="noopener">Open in Gmail</a>
           <form method="post" action="/auto-drafts/{{ a.message_id }}/dismiss"><button type="submit" class="link-btn">Dismiss</button></form>
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </section>
+
+  {# --- Scheduling threads: each tracked thread's stage; agreed meetings wait for approval --- #}
+  <section class="card track-card">
+    <header class="card-head">
+      <h2>Scheduling threads</h2>
+      {% if tracking.to_approve %}<span class="status status-ok"><span class="dot"></span>{{ tracking.to_approve }} to approve</span>
+      {% elif not tracking.can_book %}<span class="status status-muted"><span class="dot"></span>Calendar: read-only</span>{% endif %}
+    </header>
+    {% if not tracking.can_book %}
+    <div class="auto-body">
+      <p>When both sides agree on a time, Fixture can add the meeting to your calendar <strong>after you approve it</strong>. It never invites or notifies anyone, and never adds anything on its own.</p>
+      <div class="auto-actions"><a class="btn-primary btn-small" href="/auth/login">Allow calendar events</a></div>
+      <p class="muted small">Google will ask to let Fixture "See, create, change, and delete events on Google calendars you own", the narrowest permission that can add an event. Fixture only adds meetings you approve. Without it, everything else still works.</p>
+    </div>
+    {% endif %}
+    {% if not tracking.threads %}
+    <p class="empty">No scheduling threads yet. When Fixture drafts a reply you send, or sees a scheduling email, it follows the thread here: waiting on you, waiting on them, stalled, time agreed, booked, or needs review.</p>
+    {% else %}
+    <ul class="list">
+      {% for t in tracking.threads %}
+      <li class="row track-row">
+        <span class="stage-chip stage-{{ t.shown_stage }}">{{ t.stage_name }}</span>
+        <div class="what">
+          <span class="title">{{ t.sender }}{% if t.subject %} · <span class="sub-inline">{{ t.subject }}</span>{% endif %}</span>
+          {% if t.meeting_label %}<span class="sub">{{ "Agreed: " if t.shown_stage == "time_agreed" else "" }}{{ t.meeting_label }}</span>{% endif %}
+          {% if t.why %}<span class="reason">{{ t.why }}</span>{% endif %}
+          {# static/tracking.js fills the panel: the tracker's live answer and, for an agreed time, the event to approve. #}
+          <div class="track" data-thread-id="{{ t.thread_id }}">
+            <button type="button" class="btn-draft btn-track">{{ "Review and add to calendar" if t.approvable else "Details" }}</button>
+            <div class="draft-panel" hidden></div>
+          </div>
+        </div>
+        <div class="meta">
+          <span class="date">{{ t.when }}</span>
+          <a class="link" href="{{ t.gmail_url }}" target="_blank" rel="noopener">Open in Gmail</a>
         </div>
       </li>
       {% endfor %}
@@ -248,10 +289,11 @@
     {% endif %}
   </section>
 
-  <p class="footnote">Showing your next 10 events across your checked calendars and 20 most recent inbox emails (headers and Gmail's short preview on screen). To label them, each email's thread is sent to Gemini in Fixture's own Google Cloud project; labels are cached per account by message id (never the email text) and deleted when you sign out. "Draft reply", and the auto-drafter for each new email that needs a reply, send that thread, your free/busy times (with event titles only to apply your tiers, never sent to Gemini) and recent emails with the sender to the drafter and Gemini in the same project. Auto-drafts go to your Gmail drafts for you to review; Fixture never sends email or changes your calendar, and keeps only message ids and statuses, never the text.</p>
+  <p class="footnote">Showing your next 10 events across your checked calendars and 20 most recent inbox emails (headers and Gmail's short preview on screen). To label them, each email's thread is sent to Gemini in Fixture's own Google Cloud project; labels are cached per account by message id (never the email text) and deleted when you sign out. "Draft reply", and the auto-drafter for each new email that needs a reply, send that thread, your free/busy times (with event titles only to apply your tiers, never sent to Gemini) and recent emails with the sender to the drafter and Gemini in the same project. Auto-drafts go to your Gmail drafts for you to review; Fixture never sends email. Scheduling threads are followed by the tracker (each thread, your busy times with event titles, attendees and ids, and your rules go to it, and the thread to Gemini, in the same project); Fixture keeps only ids, stages and agreed times, never the text. A meeting is added to your calendar only after you approve it, with no guests and no notifications.</p>
 </main>
 
 <script src="{{ url_for('static', path='draft.js') }}" defer></script>
+<script src="{{ url_for('static', path='tracking.js') }}" defer></script>
 <script>
   // Email filter: set data-filter on the list; CSS hides non-matching rows.
   const list = document.getElementById("email-list");

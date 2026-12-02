@@ -22,7 +22,7 @@ def post(request, gemini=None):
 
 
 def test_health():
-    assert client.get("/health").json() == {"status": "ok", "model": main.MODEL, "rules_check": "busy_times_only"}
+    assert client.get("/health").json() == {"status": "ok", "model": main.MODEL, "rules_check": "rules_v2"}
 
 
 def test_an_agreed_free_time_comes_back_as_an_event():
@@ -79,6 +79,31 @@ def test_already_on_the_calendar_or_clashing():
     body = post(base_request(busy=[bare])).json()
     assert body["stage"] == "needs_review" and body["event"] is None
     assert "can't tell whether it's this meeting" in body["reasons"][0]
+
+
+def test_the_users_rules_block_or_warn():
+    """Hours and buffers by tier block; notice and how-far-ahead only warn, with the event ready."""
+    # Fri 2pm is outside Mon-Thu, 9-5: blocked, nothing to approve.
+    rules = {"weekly_hours": {d: ({"start": "09:00", "end": "17:00"} if d in ("mon", "tue", "wed", "thu") else None)
+                              for d in ("mon", "tue", "wed", "thu", "fri", "sat", "sun")}}
+    body = post(base_request(rules=rules)).json()
+    assert body["stage"] == "needs_review" and body["event"] is None and body["rules_warnings"] == []
+    assert body["reasons"] == ["Breaks your rules: it is on a day you don't take meetings"]
+
+    # A Fixed event ending 10 minutes before: inside the buffer, blocked whatever else the rules say.
+    practice = {"start": "2026-11-13T12:50:00-05:00", "end": "2026-11-13T13:50:00-05:00", "title": "Soccer practice"}
+    tiers = {"event_tiers": {"fixed": ["practice"], "protected": [], "flexible": [], "default": "flexible"}}
+    body = post(base_request(busy=[practice], rules=tiers)).json()
+    assert body["stage"] == "needs_review" and body["event"] is None
+    assert "(a Fixed event)" in body["reasons"][0]
+
+    # 3 days' notice required, 52 hours given: the event is ready, with a warning to confirm.
+    body = post(base_request(rules={"min_notice_hours": 72})).json()
+    assert body["stage"] == "time_agreed" and body["event"] is not None
+    assert body["rules_warnings"] == ["Breaks your rules, but both sides already agreed to it: it starts less "
+                                      "than 72 hours from now."]
+    user_rules = next(c for c in body["checks"] if c["name"] == "user_rules")
+    assert user_rules["passed"] is True and "you'll be asked to confirm" in user_rules["detail"]
 
 
 def test_an_unparseable_answer_gets_one_retry():

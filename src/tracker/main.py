@@ -30,7 +30,7 @@ from fastapi import Depends, FastAPI, HTTPException
 
 import logs
 import pipeline
-from booking_rules import BusyTimesOnly
+from booking_rules import UserRules
 from gemini import GeminiClient
 from schemas import TrackRequest, TrackResponse
 
@@ -45,7 +45,7 @@ THINKING_BUDGET = int(os.environ.get("GEMINI_THINKING_BUDGET", "512"))
 deps = pipeline.Deps(
     gemini=GeminiClient(MODEL, PROJECT, LOCATION, THINKING_BUDGET),
     model=MODEL,
-    rules_check=BusyTimesOnly(),  # SWAP LATER: the full rules check (README "Wiring it in")
+    rules_check=UserRules(),  # the full rules check, format v2 (booking_rules.py)
 )
 
 log.info("tracker starting: model=%s rules_check=%s", MODEL, deps.rules_check.name,

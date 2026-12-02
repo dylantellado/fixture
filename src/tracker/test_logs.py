@@ -16,7 +16,7 @@ from conftest import FakeGemini, agreed_answer, base_request, default_thread
 from gemini import GeminiError
 
 client = TestClient(main.app)
-SECRETS = ["SECRET", "secret-user", "secret-sender", "Sam Rivera", "Jordan", "northbridge", "zoom.us",
+SECRETS = ["SECRET", "secret-user", "secret-sender", "secret-rules", "Sam Rivera", "Jordan", "northbridge", "zoom.us",
            "Nov 13", "2:00", "14:00", "2026-11-13", "Analyst"]
 
 
@@ -29,8 +29,9 @@ def secret_request(**changes):
         message["body"] = "SECRET-BODY " + message["body"]
         message["cc"] = "SECRET-CC <secret-cc@example.com>"
     request["busy"] = [{"start": "2026-11-12T09:00:00-05:00", "end": "2026-11-12T12:00:00-05:00",
-                        "event_id": "SECRET-EVENT", "attendees": ["secret-attendee@example.com"]}]
-    request["rules"] = {"buffer_minutes": 10, "event_tiers": {"fixed": ["SECRET-RULES"], "protected": [],
+                        "event_id": "SECRET-EVENT", "attendees": ["secret-attendee@example.com"],
+                        "title": "SECRET-EVENT-TITLE secret-rules"}]
+    request["rules"] = {"buffer_minutes": 10, "event_tiers": {"fixed": ["secret-rules"], "protected": [],
                                                               "flexible": [], "default": "protected"}}
     return request
 
@@ -72,6 +73,7 @@ def test_an_event_is_logged_without_text_or_times(caplog):
     assert line["stage"] == "time_agreed" and line["event_ready"] is True and line["attendees"] == 1
     assert line["thread_id"] == "thread-1" and line["checks_failed"] == 0
     assert line["rules_version"].startswith("2.0+") and len(line["rules_version"]) == 12  # a hash, not the rules
+    assert line["busy_with_titles"] == 1 and line["rules_warnings_count"] == 0  # counts, never titles
 
 
 def test_failed_checks_are_logged_by_name_only(caplog):

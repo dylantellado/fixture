@@ -9,16 +9,17 @@ agreed, the tracker doesn't guess: the stage is `needs_review`, with the reasons
 
 Read-only by design: the tracker **never writes to Gmail or a calendar** and holds **no Google
 credentials**. The caller sends everything in the request and does any writing (see
-[Wiring it in](#wiring-it-in)). It calls only Gemini on Vertex AI, and only when the classifier's
+[How the web app uses it](#how-the-web-app-uses-it)). It calls only Gemini on Vertex AI, and only when the classifier's
 labels don't settle the stage.
 
 **Privacy:** the thread goes to Gemini in our own GCP project (`fixture-ac215-96dhbm`). Nothing is
 saved. Logs hold stages, counts, check names, tokens and timing; never email text, subjects,
 addresses, names, times, summaries, reasons or the event.
 
-**Not wired in yet.** This branch adds the service only. The web app, `docker-compose.yml`, the root
-README and CLAUDE.md are untouched (they were being changed on another branch, since merged as #25);
-the snippets they need are below.
+**Wired in.** The web app's background check calls `/track` for each user's scheduling threads,
+shows every thread's stage on the dashboard, and adds an agreed meeting to the user's calendar only
+after the user approves it (with no guests and `sendUpdates="none"`); see
+[How the web app uses it](#how-the-web-app-uses-it). The tracker itself still writes nothing.
 
 ## Stages
 
@@ -91,7 +92,7 @@ An event is returned only when **every** check passes. The first three are about
 | `no_clash` | It overlaps no other busy block. | `needs_review` |
 | `no_other_event_for_thread` | No event Fixture created for this thread is at another time (it may need moving). | `needs_review` |
 | `calendar_checked_that_far` | It ends before `busy_until`. | `needs_review` |
-| `user_rules` | The `BookingRules` check passes on the request's `rules` (today: always, see [Rules](#rules)). | `needs_review` |
+| `user_rules` | The meeting follows the user's rules (the request's `rules`, or the defaults): inside that weekday's hours, and outside the buffer around Fixed and Protected events. Notice and how far ahead only warn (`rules_warnings`). See [Rules](#rules). | `needs_review` |
 
 Because the offer and the acceptance always come from opposite sides, **every booked time was either
 offered by the user or accepted by the user**; a time that only the other person wrote never passes
@@ -129,7 +130,7 @@ and phone numbers are removed. See the two `prompt_injection_*` scenarios.
 
 ### `GET /health`
 
-No model call. `{"status": "ok", "model": "gemini-3.8-flash", "rules_check": "busy_times_only"}`
+No model call. `{"status": "ok", "model": "gemini-3.8-flash", "rules_check": "rules_v2"}`
 
 ### `POST /track`
 
@@ -163,11 +164,13 @@ Request (all fake; the full file is [`examples/agreed.json`](examples/agreed.jso
 }
 ```
 
-A busy block with event details (from `events.list`), which lets the tracker say `booked`:
+A busy block with event details (from `events.list`), which lets the tracker say `booked` and apply
+the buffer by tier:
 
 ```json
-{"start": "2026-11-12T15:30:00-05:00", "end": "2026-11-12T16:00:00-05:00", "event_id": "invite-larkmoor-1",
- "fixture_thread_id": "", "attendees": ["dana.whitfield@larkmoor.example.com", "sam.rivera@example.edu"]}
+{"start": "2026-11-12T15:30:00-05:00", "end": "2026-11-12T16:00:00-05:00", "title": "Larkmoor call",
+ "event_id": "invite-larkmoor-1", "fixture_thread_id": "",
+ "attendees": ["dana.whitfield@larkmoor.example.com", "sam.rivera@example.edu"]}
 ```
 
 | Field | |
@@ -175,14 +178,17 @@ A busy block with event details (from `events.list`), which lets the tracker say
 | `thread_id` | Required. The caller's id for the thread (Gmail's). It goes into the event as `extendedProperties.private.fixtureThreadId`, so later runs recognize the event, and into logs. |
 | `thread` | The whole thread, **oldest first**. Each message: `from`, `to`, optional `cc`, `date` (the Date header, or ISO 8601 with an offset), `subject`, `body`, `from_user` (sent by the user), optional `id`, and optional classifier `label` and `needs_response` (cached ones from the web app; they enable the fast path). Bodies should already be cleaned (quoted replies and signatures removed), as the web app does for the drafter. |
 | `user` | `name` (for the fallback title), `email`, `timezone` (IANA name; times are read and written in it). |
-| `busy` | Busy times with UTC offsets. `start` and `end` are required (free/busy is enough to check clashes). Optional `event_id`, `fixture_thread_id` (the event's `extendedProperties.private.fixtureThreadId`) and `attendees` (attendee and organizer addresses) let the tracker tell that a block **is** this meeting; without them it never assumes so. Not merged: each event is judged on its own. |
+| `busy` | Busy times with UTC offsets. `start` and `end` are required (free/busy is enough to check clashes). Optional `title` (up to 500 characters) sets the event's tier for the buffer, as in the drafter (used in code only: never sent to Gemini or logged; untitled blocks get the rules' default tier). Optional `event_id`, `fixture_thread_id` (the event's `extendedProperties.private.fixtureThreadId`) and `attendees` (attendee and organizer addresses) let the tracker tell that a block **is** this meeting; without them it never assumes so. Not merged: each event is judged on its own. |
 | `busy_until` | Optional: the end of the period `busy` covers. A meeting after it isn't booked. Missing: assumed to cover it, with a warning. |
-| `rules` | Optional: the user's scheduling rules in the drafter's format (version 2, the root README's "Rules (format version 2)"), as the web app stores them and sends to `/draft`. Passed to the `BookingRules` check; a valid `default_meeting_minutes` (10-240) is used for meeting length. See [Rules](#rules). |
+| `rules` | Optional: the user's scheduling rules in the drafter's format (version 2, the root README's "Rules (format version 2)"), as the web app stores them and sends to `/draft`. Merged over the defaults and checked by `UserRules`; a valid `default_meeting_minutes` (10-240) is used for meeting length. Missing: the defaults. See [Rules](#rules). |
 | `stall_after_days` | Optional, default 4 (0.5 to 60). |
 | `now` | Optional: defaults to the server's clock. |
 
 Response (real output for [`examples/agreed.json`](examples/agreed.json), `gemini-3.8-flash`, from the
-service run locally with uvicorn; this call happened to take 32 s at Vertex AI, see [Cost](#cost)):
+service run locally with uvicorn; this call happened to take 32 s at Vertex AI, see [Cost](#cost)).
+It was recorded before the rules check was plugged in: today `rules_check` is `rules_v2`, the
+`user_rules` detail reads like "Follows your rules (v2.0): your hours that day, notice, how far ahead,
+and buffers.", and the response also has `rules_warnings` (here `[]`):
 
 ```json
 {
@@ -239,6 +245,7 @@ service run locally with uvicorn; this call happened to take 32 s at Vertex AI, 
 | `event` | Only when `stage` is `time_agreed`: a Google Calendar [`events.insert`](https://developers.google.com/calendar/api/v3/reference/events/insert) body (`summary`, `start`/`end` with `timeZone`, `attendees`, `location`, `description`, `extendedProperties.private.fixtureThreadId`). |
 | `checks` | Every check that ran, with `passed` and a detail (details can quote emails; they're never logged). |
 | `warnings` | Soft problems: details left out, no attendees, the calendar still showing a cancelled meeting, an event whose time differs from the agreed one, no `busy_until`. |
+| `rules_warnings` | Rules the agreed time breaks that the user may accept when approving: not enough notice (`min_notice_hours`), or further ahead than `horizon_days`. The event is still returned; the web app shows these and asks the user to confirm. |
 | `last_message`, `idle_days` | The latest email (`index`, `sent_by`, `date`) and days since it. |
 | `decided_by` | `code` (fast path) or `model_and_code`. |
 | `rules_check`, `rules_version` | Which `BookingRules` ran, and the version of the rules sent, computed like the drafter's (`"2.0"`, or `"2.0+"` and a hash; `null` if none were sent). |
@@ -263,12 +270,26 @@ class BookingRules(Protocol):
     def check(self, meeting: Interval, rules: dict | None, *, tz, now, busy) -> RulesResult: ...
 ```
 
-`pipeline.Deps.rules_check` holds one; `main.py` uses `BusyTimesOnly`, which adds nothing to the
-built-in checks (its `user_rules` detail says the rules aren't checked yet). The rules come **from
-each request** (`rules`): the web app owns them and sends the same JSON it sends to `/draft`, in the
-drafter's rules format version 2 (the root README's Data contract, "Rules (format version 2)";
-validation in `src/drafter/rules.py`). Busy times are never a rule: `no_clash` runs whatever
-`BookingRules` says.
+`pipeline.Deps.rules_check` holds one; `main.py` uses `UserRules` (`rules_check: "rules_v2"`). The
+rules come **from each request** (`rules`): the web app owns them and sends the same JSON it sends to
+`/draft`, in the drafter's rules format version 2 (the root README's Data contract, "Rules (format
+version 2)"). `UserRules` judges a time **exactly as the drafter does**: `rules.py`,
+`rules/default_rules.json`, `tiers.py` and `slots.py` are identical copies of the drafter's, and
+`test_rules_check.py` fails if they drift and compares its verdicts with the drafter's `check_time`.
+
+| Rule | For an agreed time |
+|---|---|
+| Overlapping a busy event, whatever its tier | **Blocks** (`needs_review`). `no_clash` checks it too; no rule can turn it off. |
+| `buffer_minutes` around Fixed and Protected events (the block's `title` sets the tier; untitled time gets the default tier) | **Blocks**. No buffer around Flexible events. The reason names the tier ("(a Fixed event)"). |
+| `weekly_hours` (that weekday's window, or no meetings that day) | **Blocks**. |
+| Rules that aren't valid | **Block**: "your saved rules aren't valid ... open Settings". |
+| `min_notice_hours`, `horizon_days` | **Warn** (`rules_warnings`): they limit what Fixture *offers*, but both sides already agreed to this time, so the user decides when approving. |
+| `slot_step_minutes` | Doesn't apply to booking. |
+
+The calendar the check sees leaves out this meeting's own event (one Fixture created for the thread,
+or one with someone from the thread), so a booked meeting never breaks the rules by overlapping
+itself. A blocking problem goes into `reasons` and the `user_rules` check's detail; check names (never
+details) are logged.
 
 What the tracker already takes from the rules:
 
@@ -280,83 +301,31 @@ What the tracker already takes from the rules:
   safe to log. `test_booking.py` checks the format version against the drafter's
   `rules/default_rules.json` and the hash against a value `src/drafter/rules.py` gave.
 
-## Wiring it in
+## How the web app uses it
 
-What the web app (and later a Gmail watcher) needs to do, in the PR that connects the pieces:
+`src/frontend` (see the root README, "Scheduling threads and approval"):
 
-1. **Run the service.** Add to `docker-compose.yml` (Dylan's services section):
-
-   ```yaml
-     # Tracks scheduling threads to a booked meeting (see src/tracker/README.md). Each request carries
-     # the thread, busy times and rules; the tracker holds no Google credentials and never reads or
-     # writes Gmail or Calendar. It calls Gemini on Vertex AI with your gcloud application-default
-     # credentials (mounted read-only). Email text is never logged or saved.
-     tracker:
-       build: ./src/tracker
-       environment:
-         - GOOGLE_CLOUD_PROJECT=${GOOGLE_CLOUD_PROJECT:-fixture-ac215-96dhbm}
-         - GOOGLE_CLOUD_LOCATION=${GOOGLE_CLOUD_LOCATION:-global}
-         - GEMINI_MODEL=${GEMINI_MODEL:-gemini-3.8-flash}
-         - GEMINI_THINKING_BUDGET=${TRACKER_THINKING_BUDGET:-512}
-       ports:
-         - "8004:8004"
-       volumes:
-         - ~/.config/gcloud:/root/.config/gcloud:ro
-       healthcheck:
-         test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8004/health')"]
-         interval: 5s
-         timeout: 3s
-         retries: 20
-   ```
-
-   and `TRACKER_URL=http://tracker:8004` in the frontend's environment. Add the service to the
-   root README's service table and Data contract, and to CLAUDE.md.
-2. **Send the inputs.** The web app already has the pieces for Draft reply (`draft_inputs.py`): the
-   thread (`google_data.fetch_thread`, cleaned bodies, `from_user`), cached labels
-   (`classification_cache`), the time zone and free/busy. Add `thread_id` (Gmail's), `cc`, and the
-   labels per message. For `booked` to work, send **event details**, not just free/busy:
-   `google_data.fetch_busy_events` already lists each checked calendar's events (for tiers); add
-   `id`, `attendees(email)` and `extendedProperties(private)` to its `fields` mask and send each
-   event as a `busy` block with `event_id`, `attendees` and `fixture_thread_id` (still read-only,
-   `calendar.readonly`). Without them, a meeting the other side already put on the calendar shows
-   as `needs_review` ("can't tell whether it's this meeting"), never as a double booking.
-3. **Send the rules and plug in the full check.** The rules format (version 2) has landed: send the
-   user's stored rules as `rules`, the same JSON as for `/draft`. Then replace `BusyTimesOnly` in
-   `main.py` with a class whose `check()` applies them. Two ways to get the merged, validated rules:
-   follow the `mentions.py` pattern with identical copies of the drafter's `rules.py` and
-   `rules/default_rules.json` (plus `tiers.py` and `slots.py` for the buffer by tier) and a test that
-   the copies match, then `rules.check(request.rules)`; or call the drafter's `POST /rules/validate`
-   (no copies, but one more service to be up). Decisions for that PR:
-   - **Allowed hours** (`weekly_hours`): the meeting must fit inside its day's window. Likely yes.
-   - **Buffer by tier** (`buffer_minutes` around Fixed and Protected events): needs the event titles,
-     so the request would gain the drafter's `events` list (titles used in code only, never sent to
-     Gemini or logged). Busy times stay blocked whatever their tier.
-   - **Notice and horizon** (`min_notice_hours`, `horizon_days`) limit what Fixture *offers*. For a
-     time both sides already agreed to, they may be better as a warning than a block.
-   - `slot_step_minutes` doesn't apply to booking.
-4. **Create events: a calendar write permission, and the user's approval first.** Creating the event
-   needs a write scope (`https://www.googleapis.com/auth/calendar.events`) added to the frontend's
-   `SCOPES`, which CLAUDE.md says to ask about first. The web app's only write scope today is
-   `gmail.compose` (optional at sign-in, for drafts); a calendar write scope is a new permission, so
-   users sign in again (it could be optional the same way). Then:
-   - Show the `time_agreed` event to the user and **create it only after they approve it**.
-   - **Insert it without sending updates**: `events.insert(calendarId="primary", body=event,
-     sendUpdates="none")`. Inserting an event with attendees **can email them an invitation** from
-     the user's calendar (`sendUpdates="all"`, or some clients' defaults), which is an outward-facing
-     action, and CLAUDE.md's rule is that Fixture never sends email. Sending invites should be a
-     separate, explicit choice.
-   - Keep the event's `extendedProperties.private.fixtureThreadId` as sent, so the next `/track`
-     says `booked`.
-   - Before inserting, call `/track` again with fresh busy times (the calendar may have changed
-     since the user looked).
-5. **When to call it: the auto-drafter's watcher.** `auto_drafts.py`'s `Watcher` already follows
-   each Fixture draft until it's sent (the user replied in the thread). That's the natural hook:
-   call `/track` when a draft becomes "sent" and whenever a thread with an open stage
-   (`waiting_on_them`, `stalled`, `time_agreed`, `needs_review`) gets a new email, and keep the stage
-   per thread (e.g. in `activity_store`) for the dashboard. `next_step` already says what each thread
-   needs (`follow_up`, `reply`, `create_event`, `review`) for a later follow-up feature. For a
-   `cancelled` thread whose event is still on the calendar (a warning today), deleting it is another
-   write the user should approve.
+1. **When it calls `/track`.** The background check (`auto_drafts.py`'s `Watcher`, every 3 minutes,
+   for every signed-in user) runs `thread_tracking.track_threads`: threads whose email the
+   auto-drafter labeled as scheduling, threads where the user sent Fixture's draft, and threads
+   already tracked that are still open. A thread is tracked again when a new message arrives, when the
+   last try failed (up to 3 times), or every 12 hours for `waiting_on_them` (to notice `stalled`) and
+   `time_agreed` (the calendar may have changed). At most 5 `/track` calls per user per check.
+2. **What it sends** (`track_inputs.py`): the cleaned thread with raw To/Cc and cached labels; 60
+   days of busy time from the checked calendars, as each busy event with its `title`, `event_id`,
+   `attendees` and `fixture_thread_id`, plus any free/busy time no event explains; and the user's
+   stored rules.
+3. **What it keeps** (`tracking_store.py`, table `tracked_threads`): ids, the stage, failed check
+   names, the agreed time and its label, the rules version. Never the summary, reasons, event title or
+   attendees.
+4. **Booking only after approval** (`thread_tracking.review`/`approve`, `calendar_writer.py`): the
+   dashboard's Review calls `/track` again with fresh data and shows the event as it would be added;
+   "Add to my calendar" checks the permission, the reviewed event's fingerprint, the user's
+   confirmation of any `rules_warnings`, a database claim (one event per thread), and one last
+   `/track` that must return the same event. Then `events.insert(calendarId="primary",
+   sendUpdates="none")` **with no guests** (Google can put an event with attendees on their
+   calendars even without email), the people in the thread listed in the description, and
+   `fixtureThreadId` kept so the next `/track` says `booked`.
 
 **Cloud Run.** The image is ready (listens on `$PORT`, `uv sync --locked --no-dev`, only this folder's
 code) but not deployed. A deployment would mirror the classifier's: its own service account with
@@ -374,7 +343,8 @@ calling it with an ID token.
 | `reader.py`, `gemini.py` | The prompt, the Gemini call (one call; the pipeline owns the retry), parsing the answer. |
 | `agreement.py` | The three email checks: offered, identified, nothing changed. |
 | `booking.py` | The calendar checks, keeping only details the thread has, and the event body. |
-| `booking_rules.py` | The `BookingRules` plug-in (`BusyTimesOnly` today), the rules' meeting length and version (format v2; `test_booking.py` checks it against the drafter). |
+| `booking_rules.py` | The `BookingRules` plug-in and `UserRules`, the full rules check (blocks or warns, see [Rules](#rules)); the rules' meeting length and version. |
+| `rules.py`, `rules/default_rules.json`, `tiers.py`, `slots.py` | Identical copies of the drafter's rules format, defaults, tiers and slot checks; `test_rules_check.py` fails if they drift. |
 | `stages.py` | Stage table, `next_step`, summaries, cleaning the model's reason. |
 | `times.py` | Intervals, email dates, meeting length and formatting (copied from the drafter's `slots.py`). |
 | `mentions.py` | The drafter's date/time scanner, copied (one import differs; `test_times.py` checks). |
@@ -404,7 +374,7 @@ GOOGLE_CLOUD_PROJECT=fixture-ac215-96dhbm uv run uvicorn main:app --port 8004 --
 curl http://localhost:8004/health
 curl -s -X POST http://localhost:8004/track -H "Content-Type: application/json" -d @examples/agreed.json
 
-uv run pytest                                   # 60 tests, no network
+uv run pytest                                   # 78 tests, no network
 uv run python run_scenarios.py                  # 22 fake scenarios against the real model (~4 cents)
 ```
 
@@ -434,7 +404,9 @@ One JSON line per `/track` (`event: "track"`), INFO or ERROR:
  "thinking_tokens": 0, "latency_ms": 31849}
 ```
 
-Failed checks are logged by name (`failed_checks`), never with their details. `logs.py` drops any
+(Recorded before the rules check: today `rules_check` is `rules_v2`, and two more fields count busy
+blocks with titles, `busy_with_titles`, and `rules_warnings_count`.) Failed checks are logged by name
+(`failed_checks`), never with their details. `logs.py` drops any
 field not in `ALLOWED_FIELDS`, and stack traces keep the exception type but not its message.
 `test_logs.py` puts a marker in every text field (user, headers, subjects, bodies, busy-event details,
 rules, the model's title, location and reason) and checks that none of them, and no time from the
@@ -456,13 +428,11 @@ call `/track` in the background, never while the user waits.
 
 ## Known limits
 
-- **The user's rules aren't applied yet**, apart from the default meeting length. Until the full
-  check is plugged in ([Wiring it in](#wiring-it-in), step 3), an agreed time outside the user's
-  allowed hours or inside a buffer can still come back as `time_agreed`; only busy times block it.
-  The `user_rules` check says so in every response, and the user approves each event before it's
-  created.
-- **Free/busy alone can't confirm a booking.** By design (see the checks), until the web app sends
-  event details a meeting already on the calendar is `needs_review`, not `booked`.
+- **The scenario evidence predates the rules check.** [`tracker_scenarios.md`](../../docs/evidence/tracker_scenarios.md)
+  was run with `busy_times_only`. The 6 `time_agreed` scenarios also pass the default rules (checked
+  offline), but the file is rerun against Gemini only with `run_scenarios.py`.
+- **Free/busy alone can't confirm a booking.** By design (see the checks), a meeting on a calendar
+  shared as free/busy only (no event details) is `needs_review`, not `booked`.
 - **Strict reading of times sends some real agreements to review**: a reply like "the first one
   works", a time written in words ("two o'clock"), a zoneless time from someone on another UTC offset,
   or a later email that mentions an unrelated time ("I'm free after 5pm anyway"). Each comes with a

@@ -102,11 +102,14 @@ def test_calendar_context_reads_free_busy_of_checked_calendars(monkeypatch):
                               {"start": "2026-11-11T15:00:00Z", "end": "2026-11-11T16:15:00Z", "calendar": "1"},
                               {"start": "2026-11-12T18:00:00Z", "end": "2026-11-12T19:00:00Z", "calendar": "2"}]
     assert result["events"] == [{"start": "2026-11-10T14:00:00Z", "end": "2026-11-10T15:00:00Z",
-                                 "title": "Soccer practice", "calendar": "0"}]
+                                 "title": "Soccer practice", "event_id": "", "attendees": [],
+                                 "fixture_thread_id": "", "calendar": "0"}]
     assert "example.com" not in json.dumps(result["busy"] + result["events"])
     # Titles are read only where they can be: not from free/busy-only or unreadable calendars.
     assert [q["calendarId"] for q in service.event_queries] == ["me@example.com", "class@example.com"]
-    assert "description" not in service.event_queries[0]["fields"]  # titles and times only
+    fields = service.event_queries[0]["fields"]
+    assert "description" not in fields and "location" not in fields  # no places or descriptions
+    assert "attendees(email" in fields and "extendedProperties(private)" in fields  # for the tracker
     assert result["unreadable"] == ["Broken"] and result["calendars"] == 3
     [query] = service.queries
     assert [item["id"] for item in query["items"]] == ["me@example.com", "class@example.com", "shared@example.com",
@@ -128,15 +131,25 @@ def test_busy_events_follow_free_busy_and_read_every_page():
     assert [e["title"] for e in found] == ["Lunch", "Gym"] and len(service.event_queries) == 2
 
 
+NO_DETAILS = {"event_id": "", "attendees": [], "fixture_thread_id": ""}
+
+
 @pytest.mark.parametrize("event, expected", [
     ({"summary": "Class", "start": {"dateTime": "2026-11-10T09:00:00-05:00"},
       "end": {"dateTime": "2026-11-10T10:00:00-05:00"}},
-     {"start": "2026-11-10T09:00:00-05:00", "end": "2026-11-10T10:00:00-05:00", "title": "Class"}),
+     {"start": "2026-11-10T09:00:00-05:00", "end": "2026-11-10T10:00:00-05:00", "title": "Class", **NO_DETAILS}),
     # All-day events run from local midnight to midnight (the end date is exclusive).
     ({"summary": "Retreat", "start": {"date": "2026-11-10"}, "end": {"date": "2026-11-11"}},
-     {"start": "2026-11-10T00:00:00-05:00", "end": "2026-11-11T00:00:00-05:00", "title": "Retreat"}),
+     {"start": "2026-11-10T00:00:00-05:00", "end": "2026-11-11T00:00:00-05:00", "title": "Retreat", **NO_DETAILS}),
     ({"start": {"dateTime": "2026-11-10T09:00:00Z"}, "end": {"dateTime": "2026-11-10T10:00:00Z"}},
-     {"start": "2026-11-10T09:00:00Z", "end": "2026-11-10T10:00:00Z", "title": ""}),
+     {"start": "2026-11-10T09:00:00Z", "end": "2026-11-10T10:00:00Z", "title": "", **NO_DETAILS}),
+    # Event details the tracker uses: the id, attendees and organizer (lowercase), Fixture's marker.
+    ({"id": "ev1", "summary": "Call", "start": {"dateTime": "2026-11-10T09:00:00Z"},
+      "end": {"dateTime": "2026-11-10T09:30:00Z"}, "organizer": {"email": "Jordan@Example.com"},
+      "attendees": [{"email": "sam@example.com", "self": True, "responseStatus": "accepted"}, {"displayName": "x"}],
+      "extendedProperties": {"private": {"fixtureThreadId": "t1"}}},
+     {"start": "2026-11-10T09:00:00Z", "end": "2026-11-10T09:30:00Z", "title": "Call", "event_id": "ev1",
+      "attendees": ["jordan@example.com", "sam@example.com"], "fixture_thread_id": "t1"}),
     # Not busy, as in Calendar's free/busy:
     ({"summary": "x", "status": "cancelled", "start": {"dateTime": "a"}, "end": {"dateTime": "b"}}, None),
     ({"summary": "x", "transparency": "transparent", "start": {"dateTime": "a"}, "end": {"dateTime": "b"}}, None),
@@ -229,7 +242,8 @@ def google(monkeypatch):
         sent["days_read"] = days
         return {"busy": [{"start": "2026-11-10T14:00:00Z", "end": "2026-11-10T15:00:00Z", "calendar": "0"}],
                 "events": [{"start": "2026-11-10T14:00:00Z", "end": "2026-11-10T15:00:00Z", "title": "Practice",
-                            "calendar": "0"}],
+                            "calendar": "0", "event_id": "ev1", "attendees": ["coach@example.com"],
+                            "fixture_thread_id": ""}],
                 "busy_from": "2026-11-09T15:00:00+00:00", "busy_until": "2026-11-23T15:00:00+00:00",
                 "timezone": "America/Chicago", "calendars": 2, "unreadable": []}
 
@@ -269,6 +283,7 @@ def test_draft_inputs_are_gathered_and_cleaned(google, cache):
     assert google["thread"][1]["body"] == "Sure!" and google["thread"][1]["from_user"] is True
     assert google["user"] == {"name": "Sam Rivera", "email": USER, "timezone": "America/Chicago"}
     assert google["busy"] == [{"start": "2026-11-10T14:00:00Z", "end": "2026-11-10T15:00:00Z", "calendar": "0"}]
+    # The drafter gets titles for tiers only: no event ids, attendees or Fixture's marker.
     assert google["events"] == [{"start": "2026-11-10T14:00:00Z", "end": "2026-11-10T15:00:00Z",
                                  "title": "Practice", "calendar": "0"}]
     assert google["busy_until"] == "2026-11-23T15:00:00+00:00"
@@ -388,7 +403,8 @@ def test_drafts_are_not_stored_or_logged(google, browser, caplog, monkeypatch):
     with sqlite3.connect(main.DATA_DIR / "fixture.db") as db:  # ...and the database doesn't
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")]
         # Fixture's own tables: none can hold a draft (auto_drafts keeps ids, statuses and a fingerprint).
-        assert sorted(tables) == ["auto_draft", "auto_drafts", "classifications", "user_rules", "users"]
+        assert sorted(tables) == ["auto_draft", "auto_drafts", "classifications", "tracked_threads", "user_rules",
+                                  "users"]
         for table in tables:
             assert marker not in json.dumps(db.execute(f"SELECT * FROM {table}").fetchall(), default=str)
 

@@ -12,6 +12,7 @@ import pytest
 from googleapiclient.errors import HttpError
 
 import auto_drafts
+import calendar_writer
 import gmail_writer
 import main
 
@@ -167,17 +168,15 @@ def app_files():
 
 
 def test_nothing_in_the_web_app_calls_send():
+    # Calendar writes have their own scan in test_calendar_writer.py (only that module, insert only).
     send_call = re.compile(r"\.send\s*\(")
-    calendar_write = re.compile(r"events\(\)\s*\.\s*(insert|update|patch|delete|move|quickAdd|import_)\s*\(")
     files = app_files()
     assert any(p.name == "gmail_writer.py" for p in files) and any(p.name == "draft.js" for p in files)
     for path in files:
-        text = path.read_text()
-        assert not send_call.search(text), f"{path.name} calls a send method"
-        assert not calendar_write.search(text), f"{path.name} writes to Google Calendar"
+        assert not send_call.search(path.read_text()), f"{path.name} calls a send method"
 
 
-def test_the_only_write_permission_is_gmail_compose():
+def test_the_only_write_permissions_are_drafts_and_owned_calendar_events():
     assert set(main.SCOPES) == {
         "openid",
         "https://www.googleapis.com/auth/userinfo.email",
@@ -185,5 +184,9 @@ def test_the_only_write_permission_is_gmail_compose():
         "https://www.googleapis.com/auth/calendar.readonly",
         "https://www.googleapis.com/auth/gmail.readonly",
         "https://www.googleapis.com/auth/gmail.compose",  # drafts; Fixture never sends
+        "https://www.googleapis.com/auth/calendar.events.owned",  # approved events only; no guests
     }
-    assert auto_drafts.DRAFT_SCOPE not in main.REQUIRED_SCOPES  # optional: without it Fixture stays read-only
+    # Both are optional: without them Fixture stays read-only.
+    assert auto_drafts.DRAFT_SCOPE not in main.REQUIRED_SCOPES
+    assert calendar_writer.EVENTS_SCOPE not in main.REQUIRED_SCOPES
+    assert main.OPTIONAL_SCOPES == {auto_drafts.DRAFT_SCOPE, calendar_writer.EVENTS_SCOPE}
