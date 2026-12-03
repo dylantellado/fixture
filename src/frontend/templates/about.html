@@ -32,7 +32,7 @@
       </li>
       <li>
         <span class="step-num">5</span>
-        <div><strong>This app</strong><p>Lets you pick a mailbox and ask a question on the <a href="/search">Search</a> page.</p></div>
+        <div><strong>This app</strong><p>Lets you pick a demo mailbox and ask about it on the <a href="/chat">Chat</a> page, which searches it and cites the emails.</p></div>
       </li>
     </ol>
     <p class="muted small">All five run as separate Docker containers, started in order with one command: <code>docker compose up</code>.</p>
@@ -68,7 +68,7 @@
         <tbody>
           {% for u in status.users %}
           <tr>
-            <td><a href="/search?user_id={{ u.user_id }}">{{ u.name or u.user_id }}</a></td>
+            <td><a href="/chat?mode=demo&amp;mailbox={{ u.user_id }}">{{ u.name or u.user_id }}</a></td>
             <td><code>{{ u.user_id }}</code></td>
             <td>{{ u.indexed }}</td>
           </tr>

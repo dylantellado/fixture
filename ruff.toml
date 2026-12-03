@@ -1,0 +1,9 @@
+# Lint settings for every Python folder in the repo (CI runs `ruff check .` from the root).
+# Ruff's default rules only: real errors such as unused imports and undefined names.
+# We don't enforce `ruff format`: reformatting the whole repo would be one huge diff for little gain.
+target-version = "py312"
+line-length = 120
+
+[lint]
+# Pin the rule set: newer ruff versions turn on many more rules by default.
+select = ["E4", "E7", "E9", "F"]

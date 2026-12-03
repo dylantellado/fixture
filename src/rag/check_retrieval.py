@@ -235,9 +235,9 @@ def format_markdown(checked: list[dict], summaries: dict[str, dict], k: int, col
         )
     lines += [
         "",
-        f"Cross-user results must be 0: a search never returns another user's messages. "
-        f"`dev` cases were used to build the search; `test` cases were drawn at random before any "
-        f"experiment and never tuned on.",
+        "Cross-user results must be 0: a search never returns another user's messages. "
+        "`dev` cases were used to build the search; `test` cases were drawn at random before any "
+        "experiment and never tuned on.",
         "",
     ]
     originals = [c for c in checked if c.get("ms2_result")]
@@ -248,7 +248,7 @@ def format_markdown(checked: list[dict], summaries: dict[str, dict], k: int, col
             "Will's example queries from `docs/data/corpus_notes.md`. Milestone 2 used all-MiniLM-L6-v2 with "
             "one chunk per message; found/expected and ranks in the top 5.",
             "",
-            f"| # | Split | User | Query | Milestone 2 | Now | Rank(s) now |",
+            "| # | Split | User | Query | Milestone 2 | Now | Rank(s) now |",
             "|---|---|---|---|---|---|---|",
         ]
         for c in originals:

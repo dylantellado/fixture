@@ -1,15 +1,14 @@
-// "Draft reply" on the dashboard.
+// "Draft reply in Gmail": the page that opens in a new tab from the dashboard (/draft/<thread>/<email>).
 //
-// Clicking the button asks the web app (POST /api/draft-reply) to gather the thread, your
-// free/busy times and past emails with the sender, and to ask the drafter service for a
-// reply. The answer is shown under the email: the draft with Copy and Regenerate, the times
-// it offers, the checks it passed and the past emails it used. When no free time fits the
-// user's rules, it lists calendar events the user could move themselves (Flexible first,
-// then Protected ones marked as needing approval) and the times each move would open.
-// Fixture never moves an event: it only suggests.
+// It asks the web app to draft a reply (POST /api/draft-reply: the thread, your free/busy times
+// and past emails with the sender go to the drafter, which checks every time in code), then puts
+// that checked reply into your Gmail drafts in the email's thread (POST /api/draft-reply/save)
+// and sends this tab on to the thread in Gmail, where the draft is waiting. Nothing is ever sent.
+// If the thread already has a draft, the tab just opens it. When Fixture can't draft a reply
+// (no reply needed, no free time, checks failed, no permission), the tab says why instead; for no
+// free time it lists calendar events you could move yourself. Fixture never moves an event.
 //
 // Everything is built with textContent, never innerHTML, so email text can't add markup.
-// Nothing is stored: reloading the page drops the draft.
 (() => {
   // Plain-English names for the drafter's checks (src/drafter/checker.py).
   const CHECK_NAMES = {
@@ -46,12 +45,6 @@
     return ul;
   }
 
-  function section(title, ...children) {
-    const box = el("div", "draft-section");
-    box.append(el("h4", "", title), ...children);
-    return box;
-  }
-
   function loading() {
     const box = el("div", "draft-loading");
     box.setAttribute("role", "status");
@@ -69,63 +62,6 @@
       if (!c.passed) li.append(el("span", "check-detail", c.detail));
       return li;
     }), "check-list");
-  }
-
-  async function copyDraft(textarea, status) {
-    try {
-      if (!navigator.clipboard || !window.isSecureContext) throw new Error("no clipboard");
-      await navigator.clipboard.writeText(textarea.value);
-      status.textContent = "Copied.";
-    } catch {
-      // Fallback: select the text so the user can copy it themselves.
-      textarea.focus();
-      textarea.select();
-      status.textContent = "Selected: press Ctrl+C (⌘C on a Mac) to copy.";
-    }
-  }
-
-  function renderDrafted(data, retry) {
-    const box = el("div", "draft-result");
-    const passed = data.checks.filter((c) => c.passed).length;
-    const head = el("div", "draft-head");
-    head.append(el("strong", "", "Suggested reply"),
-      el("span", "tag tag-ok", `All ${passed} checks passed`));
-    box.append(head);
-    if (data.warnings.length) box.append(list(data.warnings, "draft-warnings"));
-
-    const textarea = el("textarea", "draft-text");
-    textarea.value = data.draft_text;
-    textarea.rows = Math.min(16, data.draft_text.split("\n").length + 1);
-    textarea.setAttribute("aria-label", "Draft reply text (you can edit it before copying)");
-    const status = el("span", "copy-status");
-    status.setAttribute("aria-live", "polite");
-    const actions = el("div", "draft-actions");
-    actions.append(button("Copy", "btn-primary btn-small", () => copyDraft(textarea, status)),
-      button("Regenerate", "btn-ghost", () => retry(true)), status);
-    box.append(textarea, actions);
-
-    const times = [];
-    data.offered_times.forEach((t) => times.push(`Offers ${t.label}`));
-    if (data.accepted_time) times.push(`Accepts ${data.accepted_time.label}`);
-    if (data.confirmed_time) times.push(`Confirms ${data.confirmed_time.label} (on your calendar)`);
-    const grid = el("div", "draft-grid");
-    grid.append(section("Times", times.length ? list(times, "plain-list") : el("p", "muted", "No times in this reply.")));
-    grid.append(section("Checks", checksList(data.checks, false)));
-    const cited = data.context_used.filter((c) => c.cited);
-    grid.append(section("Past emails used", cited.length
-      ? list(cited.map((c) => {
-          const li = el("li", "", `${c.subject}${c.date ? " · " + c.date : ""}`);
-          li.title = c.why;
-          return li;
-        }), "plain-list")
-      : el("p", "muted", data.context_used.length
-          ? `${data.context_used.length} past email${data.context_used.length === 1 ? "" : "s"} considered, none needed.`
-          : "No past emails with this sender.")));
-    box.append(grid);
-    box.append(el("p", "draft-note",
-      `Nothing was sent. Review it, then paste it into your reply in Gmail. Times are in ${data.timezone || "your calendar's time zone"}; ` +
-      `${data.model}, rules v${data.rules_version}.`));
-    return box;
   }
 
   const TIER_NAMES = {fixed: "Fixed", protected: "Protected", flexible: "Flexible"};
@@ -166,8 +102,6 @@
   function render(data, retry) {
     const warnings = data.warnings && data.warnings.length ? [list(data.warnings, "draft-warnings")] : [];
     switch (data.status) {
-      case "drafted":
-        return renderDrafted(data, retry);
       case "no_reply_needed":
         return renderMessage("No reply needed",
           `Fixture doesn't think this email needs a reply from you (label: ${LABEL_NAMES[data.label] || data.label}), so it didn't draft one.`,
@@ -188,30 +122,56 @@
     }
   }
 
-  async function requestDraft(box, regenerate) {
-    const panel = box.querySelector(".draft-panel");
-    const trigger = box.querySelector(".btn-draft");
-    trigger.disabled = true;
-    panel.hidden = false;
-    panel.replaceChildren(loading());
-    let data;
+  async function post(path, body) {
     try {
-      const response = await fetch("/api/draft-reply", {
+      const response = await fetch(path, {
         method: "POST",
         headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({message_id: box.dataset.messageId, thread_id: box.dataset.threadId, regenerate}),
+        body: JSON.stringify(body),
       });
-      data = await response.json().catch(() => ({}));
-      if (!response.ok) data = {status: "failed", error: data.error || `Request failed (${response.status}).`};
+      const data = await response.json().catch(() => ({}));
+      return {ok: response.ok, data};
     } catch {
-      data = {status: "failed", error: "Couldn't reach Fixture. Check that the web app is running, then try again."};
+      return {ok: false, data: {error: "Couldn't reach Fixture. Check that the web app is running, then try again."}};
     }
-    trigger.disabled = false;
-    trigger.textContent = "Draft again";
-    panel.replaceChildren(render(data, (again) => requestDraft(box, again)));
   }
 
-  document.querySelectorAll(".draft").forEach((box) => {
-    box.querySelector(".btn-draft").addEventListener("click", () => requestDraft(box, false));
-  });
+  // An error from saving the draft, with a way forward when Fixture lacks the Gmail permission.
+  function saveError(data) {
+    const extra = [];
+    if (data.code === "no_permission") {
+      const link = el("a", "btn-primary btn-small", "Allow Gmail drafts");
+      link.href = "/auth/login";
+      extra.push(link);
+    }
+    return renderMessage("Couldn't put the reply in Gmail drafts", data.error || "Something went wrong.", extra,
+      data.code === "no_permission" ? null : () => window.location.reload());
+  }
+
+  async function draftInGmail(tab) {
+    const ids = {message_id: tab.dataset.messageId, thread_id: tab.dataset.threadId};
+    const panel = tab.querySelector(".draft-panel");
+    panel.replaceChildren(loading());
+
+    // 1. Draft a checked reply.
+    const drafted = await post("/api/draft-reply", {...ids, regenerate: false});
+    if (!drafted.ok || drafted.data.status !== "drafted") {
+      const data = drafted.ok ? drafted.data : {status: "failed", error: drafted.data.error};
+      panel.replaceChildren(render(data, () => window.location.reload()));
+      return;
+    }
+
+    // 2. Put it in Gmail drafts, then open the thread there.
+    panel.replaceChildren(el("p", "muted", "Putting the reply in your Gmail drafts…"));
+    const saved = await post("/api/draft-reply/save", {...ids, text: drafted.data.draft_text});
+    if (saved.data.gmail_url && (saved.ok || saved.data.code === "has_draft")) {
+      panel.replaceChildren(el("p", "muted", saved.ok ? "Opening your draft in Gmail…" : saved.data.error));
+      window.location.replace(saved.data.gmail_url);
+      return;
+    }
+    panel.replaceChildren(saveError(saved.data));
+  }
+
+  const tab = document.querySelector(".draft-tab");
+  if (tab) draftInGmail(tab);
 })();

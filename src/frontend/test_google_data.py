@@ -49,6 +49,7 @@ def test_email_with_display_name():
         "address": "jane@example.com",
         "subject": "Interview times",
         "date": "Wed, Oct 7",
+        "received": received.astimezone().isoformat(),
         "unread": True,
         "snippet": "",
         "scheduling_match": "interview",

@@ -16,8 +16,10 @@ their primary calendar (calendar_writer.py), with no guests and no notifications
 notice, event tiers): saved per user here, validated by the drafter, and sent
 with every draft request.
 
-The /search page searches fake demo mailboxes through the Fixture API, and /about
-explains the pipeline with live status. Neither needs sign-in.
+/chat asks the chat service (POST /api/chat) about a demo mailbox (no sign-in) or,
+signed in, about the user's own calendar, inbox and tracked threads (read-only;
+nothing is stored). It replaced the old search page: /search redirects to it. /about
+explains the pipeline with live status, no sign-in needed.
 
 Run from src/frontend with:
     uv run uvicorn main:app --port 8501 --reload
@@ -28,9 +30,11 @@ import logging
 import os
 import re
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Literal
 
 from fastapi import FastAPI, Form, Request
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -42,14 +46,17 @@ from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import Flow
 from googleapiclient.errors import HttpError
 from dotenv import load_dotenv
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from starlette.middleware.sessions import SessionMiddleware
 
 import api_client
 import auto_drafts
 import calendar_writer
+import chat_client
+import chat_inputs
 import draft_inputs
 import drafter_client
+import gmail_writer
 import google_data
 import live_labels
 import settings_form
@@ -138,17 +145,7 @@ ERRORS = {
     "scopes": "Fixture needs to read your Calendar and Gmail. Please allow both.",
 }
 
-# Friendly messages for the search page. Never show a stack trace.
-SEARCH_ERRORS = {
-    "api_down": "Search isn't available right now: the Fixture API or its database can't be reached. "
-                "Check that the api and chromadb services are running, then try again.",
-    "no_users": "No demo mailboxes have been indexed yet. Run the rag job to index the sample emails, "
-                "then reload this page.",
-    "unknown_user": "That demo user isn't indexed. Pick someone from the list.",
-    "api_error": "Something went wrong running that search. Please try a different query.",
-}
-
-# Clickable example questions on the search page, per demo mailbox. They come
+# Clickable example questions on the chat page, per demo mailbox. They come
 # from the retrieval demo in docs/data/corpus_notes.md (data-v1). Mailboxes not
 # listed here get the general ones.
 EXAMPLE_QUESTIONS = {
@@ -162,9 +159,6 @@ EXAMPLE_QUESTIONS = {
                 "When and where do I meet my career advisor?"],
 }
 GENERAL_QUESTIONS = ["Who wants to reschedule?", "Which meetings are confirmed?", "Who handed scheduling to an assistant?"]
-
-# How many results the search page can ask for (the API allows 1 to 20).
-RESULT_COUNTS = (5, 10, 20)
 
 # Signed-in users' Google credentials, encrypted in data/fixture.db.
 try:
@@ -246,12 +240,16 @@ def home(request: Request):
     # Load each service separately so one failing doesn't hide the other.
     calendar = {"items": [], "calendars": [], "skipped": [], "error": None}
     inbox = {"items": [], "error": None, "labels": None}
+    # Calendar and Gmail are read at the same time: neither waits for the other.
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        events_job = pool.submit(google_data.fetch_events, creds)
+        emails_job = pool.submit(google_data.fetch_emails, creds)
     try:
-        calendar.update(google_data.fetch_events(creds))
+        calendar.update(events_job.result())
     except HttpError as e:
         calendar["error"] = e.reason
     try:
-        inbox["items"] = google_data.fetch_emails(creds)
+        inbox["items"] = emails_job.result()
     except HttpError as e:
         inbox["error"] = e.reason
     if inbox["items"]:
@@ -386,57 +384,11 @@ def tracking_summary(creds, email: str, inbox_items: list[dict]) -> dict:
 
 
 @app.get("/search")
-def search_page(request: Request, user_id: str = "", q: str = "", label: str = "", k: str = "5"):
-    """Search past threads in the fake demo mailboxes.
-
-    This page never uses the signed-in Google account, so it works without
-    signing in (Testing-mode logins expire). The API is called server-side.
-    """
-    page = {
-        "users": [],
-        "user_id": user_id,
-        "query": q.strip(),
-        "label": label if label in api_client.LABELS else "",  # ignore unknown labels
-        "labels": api_client.LABELS,
-        # Only the counts we offer; anything else (or a typo in the URL) means 5.
-        "k": int(k) if k in {str(n) for n in RESULT_COUNTS} else RESULT_COUNTS[0],
-        "result_counts": RESULT_COUNTS,
-        "results": None,  # None = no search yet; [] = searched, nothing found
-        "error": None,
-        "selected_user": None,  # the picked mailbox, if it's indexed
-        "examples": [],
-        **nav_context(request, "search"),
-    }
-
-    # 1. Fill the user picker from GET /users.
-    try:
-        page["users"] = [api_client.format_user(u) for u in api_client.list_users()]
-    except api_client.ApiUnavailable:
-        page["error"] = SEARCH_ERRORS["api_down"]
-    except api_client.ApiError:
-        page["error"] = SEARCH_ERRORS["api_error"]
-    else:
-        if not page["users"]:
-            page["error"] = SEARCH_ERRORS["no_users"]
-        elif not page["user_id"]:
-            page["user_id"] = page["users"][0]["user_id"]  # default to the first user
-        page["selected_user"] = next((u for u in page["users"] if u["user_id"] == page["user_id"]), None)
-        if page["selected_user"]:
-            page["examples"] = EXAMPLE_QUESTIONS.get(page["user_id"], GENERAL_QUESTIONS)
-
-    # 2. Search, if there's a query. The API checks that user_id is known.
-    if page["query"] and page["users"]:
-        try:
-            results = api_client.search(page["user_id"], page["query"], k=page["k"], label=page["label"] or None)
-            page["results"] = [api_client.format_result(r) for r in results]
-        except api_client.UnknownUser:
-            page["error"] = SEARCH_ERRORS["unknown_user"]
-        except api_client.ApiUnavailable:
-            page["error"] = SEARCH_ERRORS["api_down"]
-        except api_client.ApiError:
-            page["error"] = SEARCH_ERRORS["api_error"]
-
-    return templates.TemplateResponse(request, "search.html", page)
+def search_page(user_id: str = ""):
+    """The old search page. The chat does search now (it searches the demo mailboxes and cites the
+    emails), so old links open the chat on the same mailbox."""
+    mailbox = user_id if re.fullmatch(r"[a-z0-9_]+", user_id) else ""
+    return RedirectResponse(f"/chat?mode=demo&mailbox={mailbox}" if mailbox else "/chat", status_code=308)
 
 
 @app.get("/about")
@@ -498,6 +450,73 @@ def draft_reply(request: Request, body: DraftReplyRequest):
     except drafter_client.DrafterUnavailable as e:
         log.warning("draft failed message_id=%s drafter=%s", body.message_id, e)
         return JSONResponse({"error": DRAFT_ERRORS["drafter_down"]}, status_code=503)
+
+
+class SaveDraftRequest(BaseModel):
+    message_id: str = Field(pattern=GMAIL_ID)
+    thread_id: str = Field(pattern=GMAIL_ID)
+    text: str = Field(min_length=1, max_length=10_000)
+
+
+# Messages for "Save to Gmail drafts" when the draft couldn't be saved.
+SAVE_ERRORS = {
+    "no_permission": "Fixture doesn't have permission to create Gmail drafts. Use \"Allow Gmail drafts\" "
+                     "on the dashboard, then try again.",
+    "has_draft": "This thread already has a draft in Gmail, so Fixture didn't add another. Opening it.",
+    "newer_message": "A newer message arrived in this thread. Click \"Draft again\" for an up-to-date reply.",
+}
+
+
+@app.post("/api/draft-reply/save")
+def save_draft_reply(request: Request, body: SaveDraftRequest):
+    """Put a checked reply into Gmail drafts, in its thread. Never sends it. The draft tab
+    (/draft/<thread>/<email>, static/draft.js) calls it with the drafter's reply from /api/draft-reply.
+
+    Like the background check, it never adds a second draft to a thread that already has one, and
+    it refuses if a newer message arrived since the user opened the email.
+    """
+    creds = current_credentials(request)
+    if not creds:
+        return JSONResponse({"error": DRAFT_ERRORS["signed_out"], "code": "signed_out"}, status_code=401)
+    if not auto_drafts.can_draft(creds):
+        return JSONResponse({"error": SAVE_ERRORS["no_permission"], "code": "no_permission"}, status_code=403)
+    email = request.session["email"]
+    try:
+        messages, drafts = google_data.fetch_thread_and_drafts(creds, body.thread_id)
+        target = next((m for m in messages if m["id"] == body.message_id), None)
+        if target is None:
+            return JSONResponse({"error": DRAFT_ERRORS["not_found"], "code": "not_found"}, status_code=404)
+        if drafts:  # the draft tab opens the existing draft instead
+            return JSONResponse({"error": SAVE_ERRORS["has_draft"], "code": "has_draft",
+                                 "gmail_url": gmail_link(email, body.thread_id)}, status_code=409)
+        if auto_drafts.newer_messages(messages, body.message_id):
+            return JSONResponse({"error": SAVE_ERRORS["newer_message"], "code": "newer_message"}, status_code=409)
+        created = gmail_writer.create_reply_draft(creds, body.thread_id, target, email, body.text)
+    except HttpError as e:
+        log.warning("save draft failed message_id=%s google_status=%s", body.message_id, e.resp.status)
+        if e.resp.status == 403:
+            return JSONResponse({"error": SAVE_ERRORS["no_permission"], "code": "no_permission"}, status_code=403)
+        return JSONResponse({"error": DRAFT_ERRORS["google"], "code": "google"}, status_code=502)
+    # Record it like a background draft, so the background check never drafts this email again and
+    # follows this draft up the same way (edited by you, sent, replaced by a newer message).
+    if activity.claim(email, body.message_id, body.thread_id):
+        activity.finish(email, body.message_id, "drafted", "saved_by_you",
+                        "You saved this reply to Gmail drafts from Draft reply.", gmail_draft_id=created["draft_id"],
+                        draft_message_id=created["message_id"], draft_fingerprint=created["fingerprint"])
+    log.info("saved draft to gmail message_id=%s", body.message_id)
+    return {"saved": True, "gmail_url": gmail_link(email, body.thread_id)}
+
+
+@app.get("/draft/{thread_id}/{message_id}")
+def draft_tab(request: Request, thread_id: str, message_id: str):
+    """The tab the dashboard's "Draft reply in Gmail" opens. Its script (static/draft.js) drafts a
+    checked reply, puts it in Gmail drafts and sends the tab on to the thread in Gmail."""
+    if not (re.fullmatch(GMAIL_ID, thread_id) and re.fullmatch(GMAIL_ID, message_id)):
+        return RedirectResponse("/", status_code=303)
+    if not current_credentials(request):
+        return RedirectResponse("/", status_code=303)
+    return templates.TemplateResponse(request, "draft_tab.html", {
+        **nav_context(request, "dashboard"), "thread_id": thread_id, "message_id": message_id})
 
 
 @app.get("/auth/login")
@@ -719,3 +738,127 @@ def tracking_approve(request: Request, body: ApproveEvent):
                                        body.confirmed)
     except thread_tracking.TrackingError as error:
         return tracking_error(error)
+
+
+# --- Chat: questions about a demo mailbox, or the signed-in user's own schedule ---------------
+
+# Friendly messages for the chat page (static/chat.js). Never a stack trace.
+CHAT_ERRORS = {
+    "signed_out": "Your Google sign-in expired. Reload the page and sign in again, or switch to a demo mailbox.",
+    "chat_down": "The chat service isn't reachable right now. Check that it's running (port 8005), then try again.",
+    "chat_error": "The chat service couldn't answer that. Try asking another way.",
+    "api_down": "The demo mailboxes aren't available: the Fixture API or its database can't be reached. "
+                "Check that the api and chromadb services are running, then try again.",
+    "no_users": "No demo mailboxes have been indexed yet. Run the rag job to index the sample emails, then reload.",
+    "unknown_mailbox": "That demo mailbox isn't indexed. Pick another one from the list.",
+    "google": "Couldn't read your Gmail or Calendar just now. Try again in a moment.",
+}
+
+# Clickable example questions for the signed-in user's own data.
+ACCOUNT_QUESTIONS = ["What's on my calendar tomorrow?", "When am I free for 30 minutes this week?",
+                     "Which scheduling threads are waiting on me?", "Did anyone email me about an interview?"]
+
+
+@app.get("/chat")
+def chat_page(request: Request, mode: str = "", mailbox: str = ""):
+    """The chat page. Signed in, it starts on the user's own account and can switch to a
+    demo mailbox; signed out, it offers the demo mailboxes only. The conversation lives in
+    the browser (static/chat.js); this page only lists what can be asked about."""
+    signed_in = current_credentials(request) is not None
+    page = {
+        **nav_context(request, "chat"),
+        "signed_in": signed_in,
+        "mode": "account" if signed_in and mode != "demo" else "demo",
+        "users": [],
+        "mailbox": "",
+        "error": None,  # only about the demo mailboxes
+        "account_examples": ACCOUNT_QUESTIONS,
+        "demo_examples": {},
+    }
+    try:
+        page["users"] = [api_client.format_user(u) for u in api_client.list_users()]
+    except (api_client.ApiUnavailable, api_client.ApiError):
+        page["error"] = CHAT_ERRORS["api_down"]
+    else:
+        if not page["users"]:
+            page["error"] = CHAT_ERRORS["no_users"]
+    ids = [u["user_id"] for u in page["users"]]
+    if ids:
+        page["mailbox"] = mailbox if mailbox in ids else ids[0]
+        page["demo_examples"] = {i: EXAMPLE_QUESTIONS.get(i, GENERAL_QUESTIONS) for i in ids}
+    return templates.TemplateResponse(request, "chat.html", page)
+
+
+class ChatMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=2000)
+
+
+class ChatRequest(BaseModel):
+    mode: Literal["demo", "account"]
+    mailbox: str | None = Field(default=None, pattern=r"^[a-z0-9_]{1,64}$")
+    # The browser sends the last 20; a few more are accepted and trimmed to the newest 20.
+    messages: list[ChatMessage] = Field(min_length=1, max_length=100)
+
+    @field_validator("messages")
+    @classmethod
+    def ends_with_user(cls, messages: list[ChatMessage]) -> list[ChatMessage]:
+        if messages[-1].role != "user":
+            raise ValueError("the last message must be the user's")
+        return messages
+
+
+def chat_error(code: str, status_code: int) -> JSONResponse:
+    return JSONResponse({"error": CHAT_ERRORS[code], "code": code}, status_code=status_code)
+
+
+@app.post("/api/chat")
+def chat(request: Request, body: ChatRequest):
+    """Answer the newest message in the conversation (the chat page's Send button).
+
+    Demo mode works signed out. Account mode reads the signed-in user's calendar, inbox
+    and tracked threads (read-only) for this one request. Returns {"reply", "sources",
+    "tools_used", "grounded"}; errors come back as {"error", "code"} with an HTTP status.
+    Nothing is stored, and only the mode, counts, statuses and timing are logged.
+    """
+    started = datetime.now(timezone.utc)
+    messages = [m.model_dump() for m in body.messages]
+    if body.mode == "account":
+        creds = current_credentials(request)
+        if not creds:
+            return chat_error("signed_out", 401)
+        email = request.session["email"]
+        profile = store.load_profile(email) or {}
+        # load_profile falls back to the address when Google gave no name.
+        name = profile.get("name") if profile.get("name") != email else ""
+        user_rules = (user_settings.rules(email) or {}).get("rules")
+        try:
+            payload = chat_inputs.account_payload(creds, label_cache, tracking, {"name": name or "", "email": email},
+                                                  messages, user_rules)
+        except HttpError as e:
+            log.warning("chat failed mode=account google_status=%s", e.resp.status)
+            return chat_error("google", 502)
+    else:
+        try:
+            payload = chat_inputs.demo_payload(messages, body.mailbox)
+        except chat_inputs.NoMailboxes:
+            return chat_error("no_users", 503)
+        except chat_inputs.UnknownMailbox:
+            return chat_error("unknown_mailbox", 400)
+        except (api_client.ApiUnavailable, api_client.ApiError):
+            return chat_error("api_down", 503)
+    try:
+        answer = chat_client.chat(payload)
+    except chat_client.ChatUnavailable as e:
+        log.warning("chat failed mode=%s chat=%s", body.mode, e)
+        return chat_error("chat_down", 503)
+    except chat_client.ChatError as e:
+        log.warning("chat failed mode=%s chat_status=%s", body.mode, e.status_code)
+        return chat_error("chat_error", 502)
+    shown = chat_inputs.shown_answer(answer, body.mode)
+    schedule = payload["schedule"] or {}
+    log.info("chat mode=%s messages=%d events=%d threads=%d emails=%d tools=%s grounded=%s sources=%d total_ms=%d",
+             body.mode, len(payload["messages"]), len(schedule.get("events", [])), len(schedule.get("threads", [])),
+             len(payload["emails"] or []), ",".join(shown["tools_used"]), shown["grounded"], len(shown["sources"]),
+             (datetime.now(timezone.utc) - started).total_seconds() * 1000)
+    return shown

@@ -26,3 +26,6 @@ __pycache__/
 .DS_Store
 .idea/
 .vscode/
+
+# Test coverage data (pytest --cov)
+.coverage

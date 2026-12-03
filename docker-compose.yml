@@ -6,6 +6,7 @@
 #   classifier                    independent; the frontend falls back to keyword tags while it's down
 #   drafter                       independent; "Draft reply" shows an error while it's down
 #   tracker                       independent; scheduling threads show "tracker down" while it's down
+#   chat                          independent (demo search uses the api); the chat page shows an error while it's down
 #
 # Each service is owned by one person (see CLAUDE.md); edit only your own.
 
@@ -179,6 +180,32 @@ services:
       timeout: 3s
       retries: 20
 
+  # Answers chat questions about a user's emails and schedule (see src/chat/README.md). Gemini picks
+  # tools; code computes every fact and checks every date and time in the reply. Each request carries
+  # the user's data (account mode) or names a demo mailbox, searched through the api (demo mode). The
+  # chat holds no Google credentials, stores nothing and never writes anything. It calls Gemini on
+  # Vertex AI with your gcloud application-default credentials (mounted read-only). Message and email
+  # text is never logged or saved.
+  chat:
+    build: ./src/chat
+    environment:
+      - GOOGLE_CLOUD_PROJECT=${GOOGLE_CLOUD_PROJECT:-fixture-ac215-96dhbm}
+      - GOOGLE_CLOUD_LOCATION=${GOOGLE_CLOUD_LOCATION:-global}
+      - GEMINI_MODEL=${GEMINI_MODEL:-gemini-3.8-flash}
+      # Its own variable, so the other services' thinking budgets can't change it.
+      - CHAT_THINKING_BUDGET=${CHAT_THINKING_BUDGET:-512}
+      # Demo mode searches the fake mailboxes through the api's POST /search.
+      - API_URL=http://api:8000
+    ports:
+      - "8005:8005"
+    volumes:
+      - ~/.config/gcloud:/root/.config/gcloud:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8005/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
   # --- Web app ---
 
   frontend:
@@ -193,6 +220,8 @@ services:
       - DRAFTER_URL=http://drafter:8003
       # Follows scheduling threads in the background check; the dashboard shows each one's stage.
       - TRACKER_URL=http://tracker:8004
+      # The chat page's backend.
+      - CHAT_URL=http://chat:8005
       # The background check that stages checked replies in Gmail drafts (never sends).
       # Set AUTO_DRAFT=off in .env to turn it off; the interval is in seconds (minimum 30).
       - AUTO_DRAFT=${AUTO_DRAFT:-on}
@@ -208,6 +237,9 @@ services:
         condition: service_started
       # Started, not healthy, for the same reason: tracking retries while the tracker is down.
       tracker:
+        condition: service_started
+      # Started, not healthy: the rest of the web app works while the chat is down.
+      chat:
         condition: service_started
     volumes:
       - ./secrets:/run/secrets:ro

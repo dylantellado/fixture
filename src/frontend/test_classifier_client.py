@@ -7,7 +7,6 @@ and the tokens are made-up JWTs with no real signature.
 
 import base64
 import json
-import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace

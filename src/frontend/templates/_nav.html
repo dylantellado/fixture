@@ -1,4 +1,4 @@
-{# Top bar shared by the dashboard, settings, search, and about pages.
+{# Top bar shared by the dashboard, settings, chat and about pages.
    Needs `active` (which page is open) and `nav_user` (None when signed out);
    main.nav_context() provides both. #}
 <header class="topbar">
@@ -11,7 +11,7 @@
     <a class="nav-item" href="/" {% if active == "dashboard" %}aria-current="page"{% endif %}>Dashboard</a>
     <a class="nav-item" href="/settings" {% if active == "settings" %}aria-current="page"{% endif %}>Settings</a>
     {% endif %}
-    <a class="nav-item" href="/search" {% if active == "search" %}aria-current="page"{% endif %}>Search</a>
+    <a class="nav-item" href="/chat" {% if active == "chat" %}aria-current="page"{% endif %}>Chat</a>
     <a class="nav-item" href="/about" {% if active == "about" %}aria-current="page"{% endif %}>How it works</a>
   </nav>
   <div class="account">

@@ -63,19 +63,13 @@ def fetch_events(creds: Credentials, limit: int = 10) -> dict:
     calendars = [c for c in service.calendarList().list().execute().get("items", []) if c.get("selected")]
 
     now = datetime.now(timezone.utc).isoformat()
-    events, shown, skipped = [], [], []
-    for cal in calendars:
-        info = {
-            "name": "Primary" if cal.get("primary") else cal.get("summaryOverride") or cal.get("summary", ""),
-            "color": cal.get("backgroundColor", "#888888"),
-        }
-        # Free/busy-only calendars share busy times but no event details.
-        if cal.get("accessRole") == "freeBusyReader":
-            skipped.append(info["name"])
-            continue
+
+    def read(cal: dict) -> list[dict] | None:
+        """One calendar's next events, or None if it can't be read. Runs in its own thread with its
+        own client (Google's HTTP client isn't thread-safe)."""
         try:
-            result = (
-                service.events()
+            return (
+                build("calendar", "v3", credentials=creds).events()
                 .list(
                     calendarId=cal["id"],
                     timeMin=now,
@@ -84,12 +78,28 @@ def fetch_events(creds: Credentials, limit: int = 10) -> dict:
                     orderBy="startTime",
                 )
                 .execute()
+                .get("items", [])
             )
         except HttpError:
+            return None
+
+    # Free/busy-only calendars share busy times but no event details, so they aren't read.
+    readable = [c for c in calendars if c.get("accessRole") != "freeBusyReader"]
+    with ThreadPoolExecutor(max_workers=5) as pool:  # all calendars at once, not one after another
+        results = dict(zip((c["id"] for c in readable), pool.map(read, readable)))
+
+    events, shown, skipped = [], [], []
+    for cal in calendars:  # the user's calendar order, as before
+        info = {
+            "name": "Primary" if cal.get("primary") else cal.get("summaryOverride") or cal.get("summary", ""),
+            "color": cal.get("backgroundColor", "#888888"),
+        }
+        found = results.get(cal["id"])
+        if found is None:
             skipped.append(info["name"])
             continue
         shown.append(info)
-        events += [(e, info) for e in result.get("items", [])]
+        events += [(e, info) for e in found]
 
     # Merge all calendars by start time, dropping events that appear on more than one.
     events.sort(key=lambda pair: event_start(pair[0]))
@@ -113,17 +123,10 @@ def fetch_emails(creds: Credentials, limit: int = 20) -> list[dict]:
         service.users().messages().list(userId="me", labelIds=["INBOX"], maxResults=limit).execute()
     )
 
-    emails = []
-    for item in listing.get("messages", []):
-        # "metadata" format returns headers only, never the email body.
-        message = (
-            service.users()
-            .messages()
-            .get(userId="me", id=item["id"], format="metadata", metadataHeaders=["From", "Subject"])
-            .execute()
-        )
-        emails.append(format_email(message))
-    return emails
+    # Read the emails in parallel ("metadata": headers and snippet only, never the body), newest first.
+    ids = [item["id"] for item in listing.get("messages", [])]
+    found = fetch_email_headers(creds, ids, missing_ok=False)
+    return [found[i] for i in ids]
 
 
 def fetch_thread(creds: Credentials, thread_id: str) -> list[dict]:
@@ -169,8 +172,9 @@ def fetch_inbox_since(creds: Credentials, after: datetime, limit: int = 50) -> l
     return [{"id": m["id"], "thread_id": m["threadId"]} for m in listing.get("messages", [])]
 
 
-def fetch_email_headers(creds: Credentials, message_ids: list[str]) -> dict[str, dict]:
-    """format_email() for each id (headers and snippet, no body), read in parallel. Missing ids are left out."""
+def fetch_email_headers(creds: Credentials, message_ids: list[str], missing_ok: bool = True) -> dict[str, dict]:
+    """format_email() for each id (headers and snippet, no body), read in parallel. Missing ids are left
+    out; with missing_ok=False a Gmail error is raised instead (as the dashboard's inbox expects)."""
 
     def read(message_id: str) -> dict | None:
         service = build("gmail", "v1", credentials=creds)  # one client per thread
@@ -178,10 +182,12 @@ def fetch_email_headers(creds: Credentials, message_ids: list[str]) -> dict[str,
             message = service.users().messages().get(userId="me", id=message_id, format="metadata",
                                                      metadataHeaders=["From", "Subject"]).execute()
         except HttpError:
+            if not missing_ok:
+                raise
             return None
         return format_email(message)
 
-    with ThreadPoolExecutor(max_workers=5) as pool:
+    with ThreadPoolExecutor(max_workers=10) as pool:  # the dashboard's 20 emails in about two rounds
         found = list(pool.map(read, message_ids))
     return {m["id"]: m for m in found if m}
 
@@ -409,6 +415,7 @@ def format_email(message: dict) -> dict:
         "address": address,
         "subject": subject,
         "date": format_day(received.date()),
+        "received": received.isoformat(),  # the full date and time (ISO 8601), e.g. for the chat service
         "unread": "UNREAD" in message.get("labelIds", []),
         "snippet": snippet,
         "scheduling_match": find_scheduling_keyword(f"{subject} {snippet}"),

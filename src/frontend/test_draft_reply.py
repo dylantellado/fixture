@@ -429,9 +429,25 @@ def test_dashboard_shows_the_button_only_when_a_reply_is_needed(browser, monkeyp
     monkeypatch.setattr(main.live_labels, "label_emails", fake_labels)
     page = browser.get("/").text
     assert page.count('class="btn-draft"') == 1
-    assert 'data-message-id="needs1" data-thread-id="t-needs1"' in page
-    assert 'data-message-id="fyi1"' not in page
-    assert "/static/draft.js" in page and "open one marked Needs response to draft a reply" in page
+    assert 'href="/draft/t-needs1/needs1" target="_blank"' in page  # opens the draft tab
+    assert "/draft/t-fyi1/fyi1" not in page
+    assert "open one marked Needs response to draft a reply" in page
+
+
+def test_draft_tab_page_needs_sign_in():
+    response = TestClient(main.app).get("/draft/thread1/m1", follow_redirects=False)
+    assert response.status_code == 303 and response.headers["location"] == "/"
+
+
+def test_draft_tab_page_rejects_strange_ids(browser):
+    response = browser.get("/draft/thread1/not..an-id!", follow_redirects=False)
+    assert response.status_code in (303, 404)
+
+
+def test_draft_tab_page_runs_the_draft_script(browser):
+    page = browser.get("/draft/thread1/m1").text
+    assert 'class="draft-tab" data-message-id="m1" data-thread-id="thread1"' in page
+    assert "/static/draft.js" in page and "Drafting your reply" in page
 
 
 def test_draft_script_never_uses_inner_html():
