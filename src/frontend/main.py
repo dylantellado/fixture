@@ -19,7 +19,8 @@ with every draft request.
 /chat asks the chat service (POST /api/chat) about a demo mailbox (no sign-in) or,
 signed in, about the user's own calendar, inbox and tracked threads (read-only;
 nothing is stored). It replaced the old search page: /search redirects to it. /about
-explains the pipeline with live status, no sign-in needed.
+explains the pipeline with live status, no sign-in needed. /health answers
+Kubernetes probes and the load balancer (it reads nothing).
 
 Run from src/frontend with:
     uv run uvicorn main:app --port 8501 --reload
@@ -389,6 +390,13 @@ def search_page(user_id: str = ""):
     emails), so old links open the chat on the same mailbox."""
     mailbox = user_id if re.fullmatch(r"[a-z0-9_]+", user_id) else ""
     return RedirectResponse(f"/chat?mode=demo&mailbox={mailbox}" if mailbox else "/chat", status_code=308)
+
+
+@app.get("/health")
+def health():
+    """For Kubernetes probes and the load balancer's health check: is the web app up? It reads
+    nothing (no Google, no database, no other service), so it's fast and never reveals data."""
+    return {"status": "ok"}
 
 
 @app.get("/about")

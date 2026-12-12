@@ -1,0 +1,44 @@
+# The public entry point: an external HTTPS load balancer in front of the web app only (every
+# other service is reachable inside the cluster only).
+#
+#   https://__HOST__  ->  Service frontend:8501
+#
+# __HOST__ is <static IP with dashes>.sslip.io, a free DNS name that resolves to the reserved IP
+# (deploy/render_manifests.sh fills it in), so Google can issue a managed certificate. HTTPS is
+# required for Google sign-in. The certificate takes 15-60 minutes after the first deploy; until it
+# is Active, https:// fails (see docs/deployment.md, "Check the certificate").
+apiVersion: networking.gke.io/v1
+kind: ManagedCertificate
+metadata:
+  name: fixture-cert
+  namespace: fixture
+spec:
+  domains:
+    - "__HOST__"
+---
+# Send plain http to https.
+apiVersion: networking.gke.io/v1beta1
+kind: FrontendConfig
+metadata:
+  name: fixture-frontend-config
+  namespace: fixture
+spec:
+  redirectToHttps:
+    enabled: true
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: fixture
+  namespace: fixture
+  annotations:
+    kubernetes.io/ingress.class: "gce"                              # Google's external load balancer
+    kubernetes.io/ingress.global-static-ip-name: "__STATIC_IP_NAME__" # reserved by setup_cluster.sh
+    networking.gke.io/managed-certificates: "fixture-cert"
+    networking.gke.io/v1beta1.FrontendConfig: "fixture-frontend-config"
+spec:
+  defaultBackend:
+    service:
+      name: frontend
+      port:
+        number: 8501

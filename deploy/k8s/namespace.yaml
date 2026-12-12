@@ -1,0 +1,8 @@
+# Every Fixture object lives in this namespace, so one `kubectl delete namespace fixture`
+# removes the app (not the cluster, the static IP or the images).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: fixture
+  labels:
+    app.kubernetes.io/part-of: fixture
