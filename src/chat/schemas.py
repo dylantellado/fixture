@@ -116,3 +116,6 @@ class ChatResponse(BaseModel):
     sources: list[Source] = []
     tools_used: list[str] = []
     grounded: bool
+    # How many Gemini calls this answer made (the web app counts them against the public demo's
+    # daily budget). A count only, like the log field of the same name.
+    gemini_calls: int = 0

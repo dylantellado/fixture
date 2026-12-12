@@ -23,6 +23,7 @@ import calendar_writer
 import chat_client
 import chat_inputs
 import classifier_client
+import demo_limits
 import gmail_writer
 import google_data
 import main
@@ -222,6 +223,73 @@ def test_demo_when_the_api_has_no_mailboxes(monkeypatch, chat_service, users, er
     assert response.status_code == status
     assert response.json() == {"error": main.CHAT_ERRORS[error], "code": error}
     assert chat_service == []
+
+
+# --- POST /api/chat: the public demo's limits (demo_limits.py) ----------------------------------
+
+
+def ask_demo(client, forwarded_for=None):
+    headers = {"X-Forwarded-For": forwarded_for} if forwarded_for else {}
+    return client.post("/api/chat", json={"mode": "demo", "messages": [user_message()]}, headers=headers)
+
+
+def test_too_many_demo_questions_get_a_friendly_429(monkeypatch, api, chat_service, fresh_demo_limits):
+    client = browser(monkeypatch, signed_in=False)
+    for _ in range(10):
+        assert ask_demo(client).status_code == 200
+    response = ask_demo(client)
+    assert response.status_code == 429
+    assert response.json()["code"] == "rate_minute"
+    assert "Wait a moment, then try again." in response.json()["error"]  # shown as is by chat.js
+    assert 0 < int(response.headers["Retry-After"]) <= 60
+    assert len(chat_service) == 10  # the refused question never reached the chat service
+
+
+def test_each_demo_answer_is_charged_its_gemini_calls(monkeypatch, api, fresh_demo_limits):
+    monkeypatch.setattr(chat_client, "chat", lambda payload: {**ANSWER, "gemini_calls": 2})
+    response = ask_demo(browser(monkeypatch, signed_in=False))
+    assert response.status_code == 200 and "gemini_calls" not in response.json()  # the page never sees it
+    assert fresh_demo_limits.usage() == {"questions": 1, "gemini_calls": 2}
+
+
+@pytest.mark.parametrize("error", [chat_client.ChatUnavailable("chat service returned 500"),
+                                   chat_client.ChatError(400)])
+def test_a_failed_demo_answer_is_still_charged(monkeypatch, api, fresh_demo_limits, error):
+    def fail(payload):
+        raise error
+    monkeypatch.setattr(chat_client, "chat", fail)
+    assert ask_demo(browser(monkeypatch, signed_in=False)).status_code in (502, 503)
+    assert fresh_demo_limits.usage()["gemini_calls"] == demo_limits.UNKNOWN_GEMINI_CALLS
+
+
+def test_when_todays_budget_is_spent_the_demo_says_come_back_tomorrow(monkeypatch, api, chat_service,
+                                                                     fresh_demo_limits):
+    fresh_demo_limits.charge(fresh_demo_limits.limits.gemini_calls_per_day)
+    response = ask_demo(browser(monkeypatch, signed_in=False))
+    assert response.status_code == 429 and response.json()["code"] == "demo_budget"
+    assert chat_service == []
+
+
+def test_signed_in_chat_is_not_limited(monkeypatch, chat_service, fresh_demo_limits):
+    fresh_demo_limits.charge(fresh_demo_limits.limits.gemini_calls_per_day)  # the demo's budget is spent
+    spent = fresh_demo_limits.usage()
+    client = browser(monkeypatch, signed_in=True)
+    monkeypatch.setattr(chat_inputs, "account_payload", lambda *a, **k: {
+        "mode": "account", "messages": [user_message()], "schedule": None, "emails": None})
+    response = client.post("/api/chat", json={"mode": "account", "messages": [user_message()]})
+    assert response.status_code == 200
+    assert fresh_demo_limits.usage() == spent  # not counted against the demo
+
+
+def test_behind_the_load_balancer_each_visitor_is_counted_separately(monkeypatch, api, chat_service, tmp_path):
+    limiter = demo_limits.DemoLimiter(tmp_path / "lb.db", demo_limits.Limits(per_minute=1, forwarded_client_index=2))
+    monkeypatch.setattr(main, "demo_limiter", limiter)
+    client = browser(monkeypatch, signed_in=False)
+    assert ask_demo(client, "203.0.113.7, 34.120.1.1").status_code == 200
+    # Making up a first entry doesn't make the same visitor someone new...
+    assert ask_demo(client, "1.2.3.4, 203.0.113.7, 34.120.1.1").status_code == 429
+    # ...but a different visitor is.
+    assert ask_demo(client, "198.51.100.4, 34.120.1.1").status_code == 200
 
 
 # --- POST /api/chat: account mode -----------------------------------------------------------

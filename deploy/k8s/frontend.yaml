@@ -1,0 +1,135 @@
+# frontend: the web app, the only public part of Fixture (through the Ingress in ingress.yaml).
+#
+# One replica on purpose: it keeps its SQLite database (encrypted logins, rules, label cache,
+# activity) on a ReadWriteOnce disk, and its background check (auto-drafts, thread tracking) runs
+# inside the app. Every other service is stateless and scales; see docs/deployment.md.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: frontend-data
+  namespace: fixture
+  labels:
+    app: frontend
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: standard-rwo
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: frontend
+  namespace: fixture
+  labels:
+    app: frontend
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate  # the disk can be attached to one pod at a time
+  selector:
+    matchLabels:
+      app: frontend
+  template:
+    metadata:
+      labels:
+        app: frontend
+    spec:
+      # No Google Cloud identity: Gmail and Calendar are read with each user's own OAuth login,
+      # and the classifier is called over plain http inside the cluster (no ID token).
+      serviceAccountName: fixture-basic
+      enableServiceLinks: false
+      containers:
+        - name: frontend
+          image: __REGISTRY__/frontend:__TAG__
+          # Behind Google's load balancer the app sees plain http; --proxy-headers makes it trust
+          # X-Forwarded-Proto, so the sign-in callback URL is https, like the redirect URI.
+          command: ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8501",
+                    "--proxy-headers", "--forwarded-allow-ips", "*"]
+          ports:
+            - name: http
+              containerPort: 8501
+          envFrom:
+            - configMapRef:
+                name: fixture-config
+            - secretRef:
+                name: fixture-web-secrets  # SESSION_SECRET, TOKEN_ENCRYPTION_KEY (values never in git)
+          env:
+            - name: SECRETS_DIR
+              value: /run/secrets
+            - name: DATA_DIR
+              value: /data
+          readinessProbe:
+            httpGet:
+              path: /health  # also the load balancer's health check (see BackendConfig below)
+              port: http
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 20
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: 500m
+              memory: 1Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+          volumeMounts:
+            - name: data
+              mountPath: /data             # fixture.db
+            - name: oauth-client
+              mountPath: /run/secrets      # web_credentials.json ("Fixture Web" OAuth client)
+              readOnly: true
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: frontend-data
+        - name: oauth-client
+          secret:
+            secretName: fixture-oauth-client
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: frontend
+  namespace: fixture
+  labels:
+    app: frontend
+  annotations:
+    # Container-native load balancing: the load balancer sends traffic straight to the pod.
+    cloud.google.com/neg: '{"ingress": true}'
+    cloud.google.com/backend-config: '{"default": "frontend"}'
+spec:
+  selector:
+    app: frontend
+  ports:
+    - name: http
+      port: 8501
+      targetPort: http
+---
+# Load balancer settings for the web app.
+apiVersion: cloud.google.com/v1
+kind: BackendConfig
+metadata:
+  name: frontend
+  namespace: fixture
+spec:
+  # Google's default is 30 s. A chat answer, a drafted reply or an approval can take up to
+  # 120-150 s (the web app's own timeouts for those calls), so allow 180 s.
+  timeoutSec: 180
+  connectionDraining:
+    drainingTimeoutSec: 30
+  healthCheck:
+    type: HTTP
+    requestPath: /health
+    port: 8501
+    checkIntervalSec: 15
+    timeoutSec: 5

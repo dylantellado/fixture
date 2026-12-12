@@ -1,8 +1,17 @@
-# Continuous integration: runs on every push and pull request.
+# Continuous integration and deployment: runs on every push and pull request.
 #   lint         ruff over the whole repo (rules in ruff.toml)
-#   unit-tests   each Python project's own tests, with coverage (settings in .coveragerc)
-#   system-test  builds the Docker images and starts the stack, then tests it over HTTP (tests/system)
-# No job has Google Cloud credentials, so nothing here calls Gemini or Vertex AI.
+#   unit-tests   each Python project's own tests, with coverage (settings in .coveragerc; fails under 70%)
+#   system-test  builds every Docker image and starts the stack, then runs the integration tests
+#                against the exposed API and services over HTTP (tests/system), on every pull request
+#   manifests    renders deploy/k8s/ and validates it against the Kubernetes and GKE schemas
+#   deploy       only on a push to main (a merged pull request), after all of the above pass, and only
+#                when the repository variable DEPLOY_TO_GKE is "true": builds and pushes the images,
+#                applies the manifests to GKE and waits for the rollout (deploy/deploy.sh). If the push
+#                changed the classifier, its rules or the data pipeline, it also starts the Vertex AI
+#                pipeline, which retrains (rescores), validates and deploys the classifier only if it
+#                passes the gate (docs/ml_workflow.md).
+# Only the deploy job has Google Cloud credentials (Workload Identity Federation, no key file; see
+# docs/deployment.md), so nothing in the test jobs calls Gemini or Vertex AI.
 name: CI
 
 # Pushes to main and the milestone branches, and every pull request (which covers feature branches,
@@ -67,7 +76,10 @@ jobs:
           uv run --with pytest-cov pytest --cov=. --cov-config=../../.coveragerc \
             --cov-report=term --cov-report=markdown-append:"$GITHUB_STEP_SUMMARY"
 
+  # The integration tests against the exposed API: the real images, started together, tested over
+  # HTTP on the ports Docker Compose exposes (tests/system/test_api.py is the api's contract).
   system-test:
+    name: system-test (integration tests against the running stack)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -96,3 +108,85 @@ jobs:
       - name: Stop the stack
         if: always()
         run: docker compose down --volumes
+
+  manifests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Render deploy/k8s with placeholder values
+        run: TAG=ci0000000000 HOST=0-0-0-0.sslip.io deploy/render_manifests.sh "$RUNNER_TEMP/k8s"
+      # Strict: unknown or misspelled fields fail. GKE's own kinds (ManagedCertificate, BackendConfig,
+      # FrontendConfig) are checked against the community CRD catalog.
+      - name: Validate against the Kubernetes and GKE schemas
+        run: |
+          docker run --rm -v "$RUNNER_TEMP/k8s:/m:ro" ghcr.io/yannh/kubeconform:v0.7.0 -strict -summary \
+            -schema-location default \
+            -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+            /m /m/jobs
+      - name: Deploy scripts parse
+        run: for f in deploy/*.sh src/pipeline/*.sh; do bash -n "$f"; done
+
+  deploy:
+    name: deploy (GKE, on merge to main)
+    needs: [lint, unit-tests, system-test, manifests]
+    # Pull requests never deploy. DEPLOY_TO_GKE is a repository variable (Settings -> Secrets and
+    # variables -> Actions -> Variables): set it after deploy/setup_github_ci.sh, unset it before
+    # deleting the cluster.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_TO_GKE == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write  # GitHub's OIDC token, exchanged for short-lived Google credentials
+    concurrency:
+      group: deploy-gke
+      cancel-in-progress: false  # never stop a rollout halfway; a newer deploy waits its turn
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # the history, to see which files this push changed
+      - uses: astral-sh/setup-uv@v6
+      # Workload Identity Federation: no key file. The provider only accepts this repository's main branch.
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v2
+        with:
+          install_components: gke-gcloud-auth-plugin
+      # Images tagged with the commit; the classifier keeps its image (only the ML gate changes it).
+      - name: Build, push, apply and wait for the rollout
+        run: deploy/deploy.sh --tag "${GITHUB_SHA::12}"
+        env:
+          IMAGE_BUILDER: docker  # build here and push: the CI account may push images, not run Cloud Build
+      - name: Did this push change the classifier, its rules or the data pipeline?
+        id: changes
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ -z "$BEFORE" ] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            echo "retrain=true" >> "$GITHUB_OUTPUT"   # no previous commit to compare with
+            exit 0
+          fi
+          changed="$(git diff --name-only "$BEFORE" "$GITHUB_SHA" -- src/classifier docs/data/labeling_rules.md \
+            experiments/classifier_tuning src/pipeline src/generate src/ingest src/preprocess dvc.lock data/base.dvc)"
+          echo "${changed:-no classifier or data changes}"
+          echo "retrain=$([ -n "$changed" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      # The Vertex AI pipeline rescores the classifier built from this commit on the held-out users,
+      # and its deploy step rolls it out only if every gate threshold passes. This step only starts
+      # the run (about 15 minutes); the result is in Vertex AI > Pipelines and W&B.
+      - name: Retrain and validate the classifier (Vertex AI pipeline)
+        if: steps.changes.outputs.retrain == 'true'
+        env:
+          IMAGE_BUILDER: docker  # build the pipeline's images here instead of Cloud Build
+        run: |
+          set +e
+          src/pipeline/run_pipeline.sh --direct --no-upload \
+            --classifier-image "us-east1-docker.pkg.dev/fixture-ac215-96dhbm/fixture/classifier:${GITHUB_SHA::12}" \
+            --notes "CI ${GITHUB_SHA::12}"
+          status=$?
+          if [ "$status" -eq 2 ]; then
+            echo "::warning::This data version isn't uploaded to the bucket yet; run src/pipeline/run_pipeline.sh locally after dvc pull."
+            exit 0
+          fi
+          exit "$status"
+

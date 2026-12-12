@@ -2,11 +2,13 @@
 
 import copy
 import json
+from pathlib import Path
 
 import pytest
 
+import main
 from collectors import FileCollector, LLMCollector
-from main import ingest_threads, run
+from main import ingest_threads, run, write_jsonl_atomically
 
 USERS = [
     {"user_id": "user_01", "name": "Priya Shah", "email": "priya.shah@example.com"},
@@ -146,3 +148,37 @@ def test_file_collector_skips_blank_lines(tmp_path):
     path = tmp_path / "source" / "generated_threads.jsonl"
     path.write_text("\n" + path.read_text() + "\n\n")
     assert len(list(FileCollector(tmp_path / "source").threads())) == 1
+
+
+# --- safe writes and the entry point ---
+
+
+def test_failed_write_keeps_old_output_and_leaves_no_temp_file(tmp_path):
+    # A crash halfway through writing must not damage the last good file or leave a .tmp behind.
+    output = tmp_path / "raw" / "threads.jsonl"
+    write_jsonl_atomically(output, [{"thread_id": "t001"}])
+    good = output.read_bytes()
+    with pytest.raises(TypeError):
+        write_jsonl_atomically(output, [{"thread_id": "t002"}, {"not_json": {1, 2}}])  # a set can't be JSON
+    assert output.read_bytes() == good
+    assert [p.name for p in output.parent.iterdir()] == ["threads.jsonl"]
+
+
+def test_data_dir_comes_from_the_environment(monkeypatch, tmp_path):
+    # Docker sets DATA_DIR=/data; without it, ingest uses the repo's data/ folder.
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    assert main.default_data_dir() == tmp_path
+    monkeypatch.delenv("DATA_DIR")
+    assert main.default_data_dir() == Path(__file__).resolve().parents[2] / "data"
+
+
+@pytest.mark.parametrize("has_source, expected_code", [(True, 0), (False, 1)])
+def test_main_exits_with_the_run_result(monkeypatch, tmp_path, has_source, expected_code):
+    # The process exit code is how docker compose decides whether preprocess may run.
+    if has_source:
+        write_source(tmp_path, [make_thread()])
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    with pytest.raises(SystemExit) as stop:
+        main.main()
+    assert stop.value.code == expected_code
+    assert (tmp_path / "raw" / "threads.jsonl").exists() == has_source

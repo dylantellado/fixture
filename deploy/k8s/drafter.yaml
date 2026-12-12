@@ -1,0 +1,73 @@
+# drafter: drafts a checked reply to one email, and owns the rules format (defaults, validation).
+# Stateless (every request carries the thread, busy times and rules), so it scales freely.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: drafter
+  namespace: fixture
+  labels:
+    app: drafter
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: drafter
+  template:
+    metadata:
+      labels:
+        app: drafter
+    spec:
+      serviceAccountName: fixture-vertex  # Workload Identity: Gemini and embeddings on Vertex AI
+      enableServiceLinks: false
+      containers:
+        - name: drafter
+          image: __REGISTRY__/drafter:__TAG__
+          ports:
+            - name: http
+              containerPort: 8003
+          envFrom:
+            - configMapRef:
+                name: fixture-config
+          env:
+            - name: GEMINI_THINKING_BUDGET
+              valueFrom:
+                configMapKeyRef:
+                  name: fixture-config
+                  key: DRAFTER_THINKING_BUDGET
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 20
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: 500m
+              memory: 1Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: drafter
+  namespace: fixture
+  labels:
+    app: drafter
+spec:
+  selector:
+    app: drafter
+  ports:
+    - name: http
+      port: 8003
+      targetPort: http

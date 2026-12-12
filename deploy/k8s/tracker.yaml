@@ -1,0 +1,73 @@
+# tracker: says where a scheduling thread stands and checks an agreed time against the user's
+# rules. Stateless, never writes anything. deploy/scaling_demo.sh scales this one by hand.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tracker
+  namespace: fixture
+  labels:
+    app: tracker
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: tracker
+  template:
+    metadata:
+      labels:
+        app: tracker
+    spec:
+      serviceAccountName: fixture-vertex  # Workload Identity: Gemini on Vertex AI
+      enableServiceLinks: false
+      containers:
+        - name: tracker
+          image: __REGISTRY__/tracker:__TAG__
+          ports:
+            - name: http
+              containerPort: 8004
+          envFrom:
+            - configMapRef:
+                name: fixture-config
+          env:
+            - name: GEMINI_THINKING_BUDGET
+              valueFrom:
+                configMapKeyRef:
+                  name: fixture-config
+                  key: TRACKER_THINKING_BUDGET
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 20
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: 500m
+              memory: 1Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: tracker
+  namespace: fixture
+  labels:
+    app: tracker
+spec:
+  selector:
+    app: tracker
+  ports:
+    - name: http
+      port: 8004
+      targetPort: http

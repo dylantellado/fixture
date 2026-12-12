@@ -226,6 +226,10 @@ services:
       # Set AUTO_DRAFT=off in .env to turn it off; the interval is in seconds (minimum 30).
       - AUTO_DRAFT=${AUTO_DRAFT:-on}
       - AUTO_DRAFT_INTERVAL_SECONDS=${AUTO_DRAFT_INTERVAL_SECONDS:-180}
+      # The demo chat's limits (defaults 10 a minute and 100 a day per visitor, 2,000 Gemini calls a day).
+      - DEMO_CHAT_PER_MINUTE=${DEMO_CHAT_PER_MINUTE:-10}
+      - DEMO_CHAT_PER_DAY=${DEMO_CHAT_PER_DAY:-100}
+      - DEMO_GEMINI_CALLS_PER_DAY=${DEMO_GEMINI_CALLS_PER_DAY:-2000}
     ports:
       - "8501:8501"
     depends_on:

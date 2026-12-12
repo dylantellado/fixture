@@ -19,7 +19,8 @@ with every draft request.
 /chat asks the chat service (POST /api/chat) about a demo mailbox (no sign-in) or,
 signed in, about the user's own calendar, inbox and tracked threads (read-only;
 nothing is stored). It replaced the old search page: /search redirects to it. /about
-explains the pipeline with live status, no sign-in needed.
+explains the pipeline with live status, no sign-in needed. /health answers
+Kubernetes probes and the load balancer (it reads nothing).
 
 Run from src/frontend with:
     uv run uvicorn main:app --port 8501 --reload
@@ -54,6 +55,7 @@ import auto_drafts
 import calendar_writer
 import chat_client
 import chat_inputs
+import demo_limits
 import draft_inputs
 import drafter_client
 import gmail_writer
@@ -170,6 +172,8 @@ label_cache = ClassificationCache(DATA_DIR / "fixture.db")
 # Each user's rules and auto-draft switch, and what the auto-drafter did (ids and statuses only).
 user_settings = UserSettings(DATA_DIR / "fixture.db")
 activity = ActivityStore(DATA_DIR / "fixture.db")
+# The public demo chat's rate limits and daily Gemini budget (DEMO_CHAT_* in .env or the ConfigMap).
+demo_limiter = demo_limits.DemoLimiter(DATA_DIR / "fixture.db", demo_limits.Limits.from_env())
 # Where each scheduling thread stands (ids, stages and agreed times; never email text).
 tracking = TrackingStore(DATA_DIR / "fixture.db")
 stores = auto_drafts.Stores(credentials=store, settings=user_settings, activity=activity, labels=label_cache,
@@ -389,6 +393,13 @@ def search_page(user_id: str = ""):
     emails), so old links open the chat on the same mailbox."""
     mailbox = user_id if re.fullmatch(r"[a-z0-9_]+", user_id) else ""
     return RedirectResponse(f"/chat?mode=demo&mailbox={mailbox}" if mailbox else "/chat", status_code=308)
+
+
+@app.get("/health")
+def health():
+    """For Kubernetes probes and the load balancer's health check: is the web app up? It reads
+    nothing (no Google, no database, no other service), so it's fast and never reveals data."""
+    return {"status": "ok"}
 
 
 @app.get("/about")
@@ -819,7 +830,9 @@ def chat(request: Request, body: ChatRequest):
     Demo mode works signed out. Account mode reads the signed-in user's calendar, inbox
     and tracked threads (read-only) for this one request. Returns {"reply", "sources",
     "tools_used", "grounded"}; errors come back as {"error", "code"} with an HTTP status.
-    Nothing is stored, and only the mode, counts, statuses and timing are logged.
+    Demo mode is rate limited (demo_limits.py): over a limit, 429 with a Retry-After header.
+    Nothing is stored but the demo's daily counts, and only the mode, counts, statuses and timing
+    are logged (never a visitor's address).
     """
     started = datetime.now(timezone.utc)
     messages = [m.model_dump() for m in body.messages]
@@ -839,6 +852,13 @@ def chat(request: Request, body: ChatRequest):
             log.warning("chat failed mode=account google_status=%s", e.resp.status)
             return chat_error("google", 502)
     else:
+        visitor = demo_limits.visitor_address(request.headers, request.client.host if request.client else None,
+                                              demo_limiter.limits.forwarded_client_index)
+        refusal = demo_limiter.admit(visitor)
+        if refusal:
+            log.info("chat refused mode=demo code=%s", refusal.code)
+            return JSONResponse({"error": refusal.message, "code": refusal.code}, status_code=429,
+                                headers={"Retry-After": str(refusal.retry_after)})
         try:
             payload = chat_inputs.demo_payload(messages, body.mailbox)
         except chat_inputs.NoMailboxes:
@@ -847,6 +867,7 @@ def chat(request: Request, body: ChatRequest):
             return chat_error("unknown_mailbox", 400)
         except (api_client.ApiUnavailable, api_client.ApiError):
             return chat_error("api_down", 503)
+    answer = None
     try:
         answer = chat_client.chat(payload)
     except chat_client.ChatUnavailable as e:
@@ -855,6 +876,11 @@ def chat(request: Request, body: ChatRequest):
     except chat_client.ChatError as e:
         log.warning("chat failed mode=%s chat_status=%s", body.mode, e.status_code)
         return chat_error("chat_error", 502)
+    finally:
+        # Every demo question sent to the chat service counts against today's Gemini budget, with
+        # the calls its answer reports (or a safe guess when it failed or didn't say).
+        if body.mode == "demo":
+            demo_limiter.charge(answer.get("gemini_calls") if isinstance(answer, dict) else None)
     shown = chat_inputs.shown_answer(answer, body.mode)
     schedule = payload["schedule"] or {}
     log.info("chat mode=%s messages=%d events=%d threads=%d emails=%d tools=%s grounded=%s sources=%d total_ms=%d",

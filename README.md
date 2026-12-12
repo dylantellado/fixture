@@ -2,157 +2,55 @@
 
 An autonomous scheduling assistant for students who are recruiting or networking. After you send the first email, Fixture handles the back-and-forth through a confirmed meeting and updates your calendar, without ever breaking a rule you've set. Harvard AC215 project by Dylan Tellado and Will Sherwood.
 
-Multi-service Python project orchestrated with Docker Compose.
+Seven Python services (FastAPI), run with Docker Compose on a laptop and on Kubernetes (GKE) in the cloud.
 
-## Milestone 2 deliverables
+**Live app:** `https://<static IP with dashes>.sslip.io`, filled in here after the first deploy
+([how](docs/deployment.md)); QR code in [`docs/ms5/qr.png`](docs/ms5/qr.png). No Google account
+needed to try it: open **Chat** and ask about a demo mailbox ([Usage](#usage)).
 
-Where each Milestone 2 requirement lives in this repo:
+## MS5: Kubernetes, CI/CD and the ML workflow
 
-| Requirement | Where |
-|---|---|
-| Environment setup and documentation | [Getting started](#getting-started) (Docker + `uv`). Running containers: `docs/evidence/running_containers.png` and [`compose_ps.txt`](docs/evidence/compose_ps.txt). |
-| Containerized pipeline, one command | [`docker-compose.yml`](docker-compose.yml): `ingest` → `preprocess` → `rag` → `api` → `frontend`, started with `docker compose up --build`. Each service has its own `Dockerfile` and `pyproject.toml` (managed with `uv`). |
-| Data and version tracking | Every stage logs the sha256 of what it reads and writes; `preprocess` writes `manifest.json` (counts, hashes, git commit); each ChromaDB collection stores its input hash. See the [evidence README](docs/evidence/README.md#data-version). |
-| Pipeline logs and sample input/output | [`full_pipeline_run.log`](docs/evidence/full_pipeline_run.log), [`preprocess_examples.json`](docs/evidence/preprocess_examples.json) (before/after), [`samples/`](samples/) (small fake inputs). |
-| RAG: collection, chunking, vector database | `ingest` + `preprocess` (collection and cleaning), [`src/rag`](src/rag/README.md) (chunking, embeddings, one ChromaDB collection per user). |
-| One end-to-end retrieval example | [`retrieval_example.md`](docs/evidence/retrieval_example.md) (query → retrieved context) and [`api_search_response.json`](docs/evidence/api_search_response.json) (the same through the API). [`retrieval_check.md`](docs/evidence/retrieval_check.md) scores 47 example queries (Will's 15 plus 32 added in Milestone 3) for quality and per-user isolation; [`rag_experiments.md`](docs/evidence/rag_experiments.md) logs every setup we scored. |
-| Mock-up and app skeleton | [`docs/mockup/`](docs/mockup/README.md) (screens, Milestone 1 wireframe, what changed). Working skeleton: [`src/frontend`](src/frontend) (search and "How it works" pages) calling [`src/api`](src/api/README.md) (`GET /users`, `POST /search`). |
-| Tests | `uv run pytest` in each service folder under `src/`. |
-
-## MS3: deployment and monitoring
-
-The `classifier` (labels one email with Gemini) runs on **Cloud Run**:
-https://fixture-classifier-622192804476.us-east1.run.app (project `fixture-ac215-96dhbm`,
-region `us-east1`). It requires authentication: a project owner grants a person
-`roles/run.invoker`, and that person sends `Authorization: Bearer $(gcloud auth print-identity-token)`.
-Details: [`src/classifier/README.md`](src/classifier/README.md#deployed-service-cloud-run).
+Where each Milestone 5 requirement lives. The earlier milestones are [further down](#earlier-milestones).
 
 | Requirement | Where |
 |---|---|
-| Serverless deployment, redeploy steps | `src/classifier/deploy.sh`: one command builds the image with Cloud Build and deploys it (first time: `cloud/setup.sh`). It runs as its own service account (Vertex AI user + log writer only), scales 0 to 2 instances, and the image has the exact `docs/data/labeling_rules.md` from the deployed commit inside. See [Deploy and redeploy](src/classifier/README.md#deploy-and-redeploy). |
-| Monitoring | Structured JSON logs in Cloud Logging (one line per request: label, latency, tokens, errors; never email text), three log-based metrics, a dashboard (requests, error rate, p50/p95 latency, instances), an authenticated uptime check on `/health` and an error-rate email alert, all created by `src/classifier/cloud/monitoring.sh`. See [Monitoring](src/classifier/README.md#monitoring). |
-| Documented, tested API with examples | [`src/classifier/README.md`](src/classifier/README.md#endpoints) (endpoints, JSON, local and deployed examples, auth), fake requests in [`src/classifier/examples/`](src/classifier/examples/), tests in `src/classifier/test_*.py`. |
-| Deployed service answering curl | [`docs/evidence/ms3/cloud_run_curl.md`](docs/evidence/ms3/cloud_run_curl.md) (exact commands and responses), screenshots and cost in [`docs/evidence/ms3/`](docs/evidence/ms3/README.md). |
+| App deployed to Kubernetes, public URL, QR code | A GKE Autopilot cluster in `us-east1`: [`deploy/k8s/`](deploy/k8s/) (a Deployment and Service per service with probes, requests and limits, a ConfigMap, Secrets by name only, Workload Identity for Vertex AI, an HTTPS Ingress with a Google-managed certificate, the index build as a Job). One-time setup [`deploy/setup_cluster.sh`](deploy/setup_cluster.sh), every deploy [`deploy/deploy.sh`](deploy/deploy.sh). Guide: [`docs/deployment.md`](docs/deployment.md). QR: [`deploy/make_qr.py`](deploy/make_qr.py) → [`docs/ms5/qr.png`](docs/ms5/qr.png) |
+| Manual scaling up and down, with commands and evidence | [`docs/deployment.md#scaling`](docs/deployment.md#scaling) (the exact `kubectl scale` commands; autoscalers on api and chat); [`deploy/scaling_demo.sh`](deploy/scaling_demo.sh) saves every command and its output to [`docs/evidence/ms5/`](docs/evidence/ms5/README.md) |
+| CI: unit tests for every container | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) `unit-tests`: all 13 Python projects, in parallel, with coverage |
+| CI: integration tests against the exposed API on every pull request | `system-test`: the real images started with Docker Compose, then [`tests/system/test_api.py`](tests/system/test_api.py) (the api's contract against a real ChromaDB) and [`test_stack.py`](tests/system/test_stack.py) over the exposed ports |
+| CD: deploy to the cluster on merge to main | `deploy`: Workload Identity Federation (no key file), build and push to Artifact Registry, `kubectl apply`, wait for the rollout ([setup and GitHub secrets](docs/deployment.md#cicd)). The manifests are validated on every pull request (`manifests`) |
+| Coverage of at least 70% for API and backend code; what's untested | 75–99% per project, CI fails under 70% ([`docs/testing.md#coverage`](docs/testing.md#coverage)); modules and functions without tests and why: [`docs/testing.md#untested`](docs/testing.md#untested) |
+| ML workflow: preprocessing, training, evaluation; automated retraining and deployment; validation against thresholds | The Vertex AI pipeline [`src/pipeline`](src/pipeline/pipeline.py): assemble → ingest → preprocess → evaluate (held-out users) → **validate** ([`gate.py`](src/pipeline/gate.py)) → **deploy** (only if every threshold passes). New data starts it through a Cloud Function; a code change through CI. Metrics, values and reasoning: [`docs/ml_workflow.md`](docs/ml_workflow.md) |
+| README: prerequisites, setup, deployment, usage, known issues | [Getting started](#getting-started), [Deploy to the cloud](#deploy-to-the-cloud-gke), [Usage](#usage), [Known issues and limitations](#known-issues-and-limitations) |
+| Blog post, video script, diagrams | [`docs/ms5/blog_post.md`](docs/ms5/blog_post.md), [`docs/ms5/video_script.md`](docs/ms5/video_script.md), diagrams from [`docs/design.md`](docs/design.md) as PNGs in [`docs/ms5/img/`](docs/ms5/img/) |
 
-Cost: about $0.003 per classified email (Gemini is ~98% of it; $0.006 from 2027), about $3 a
-month at low usage, $0 when idle.
+**The gate's thresholds** (held-out users 11–12, 150 messages; [details](docs/ml_workflow.md#metrics-and-thresholds)):
 
-New in MS3 as well: the [`drafter`](src/drafter/README.md) service and the dashboard's **Draft
-reply** button ([below](#draft-reply)). The drafter's image is Cloud Run-ready but not deployed;
-it runs locally and in Docker Compose.
-
-## MS3: data, classifier tuning and the cloud pipeline
-
-We tune the classifier by changing its **harness** (the prompt, context and model settings
-around Gemini) and the **labeling rules**, not its weights. Every run is scored on generated
-emails whose correct answers are known, and every run is tracked in Weights & Biases.
-
-| Requirement | Where |
-|---|---|
-| Data (built and versioned) | [`src/generate`](src/generate/README.md) writes threads state-first: a seeded sampler fixes each thread's true state and labels, then Claude writes emails that must match it (checked in code). 240 new threads; 400 threads and 952 messages in all. The true state after every message is in `data/source/thread_states.jsonl`. Everything is versioned with **DVC** in `gs://fixture-ac215-96dhbm-dvc` (`dvc pull`, `dvc repro`; rules in [`docs/data/versions.md`](docs/data/versions.md)). |
-| Train/held-out split | `data/source/splits.json`: users 01–10 train, users 11–12 held out. Held-out runs are only reported, never used to change a harness or rule. |
-| Training (tuning) runs, serverless | [`experiments/classifier_tuning`](experiments/classifier_tuning/README.md): one run classifies a split with a harness and scores it. `cloud/run_vertex_job.sh` runs it as a **Vertex AI custom job** (image built with Cloud Build, service account `fixture-tuning`, W&B key from Secret Manager). |
-| Experiment tracking | **W&B** project `fixture-classifier`: each run logs the harness file and rules doc as artifacts, their hashes and the data version in its config, scores overall and by email type, and a table of every prediction. |
-| Automated pipeline | [`src/pipeline`](src/pipeline/pipeline.py): a **Vertex AI pipeline** `assemble → ingest → preprocess → evaluate`. `run_pipeline.sh --direct` runs it by hand. A Cloud Function trigger that starts it when new data lands in the bucket is built and ready (`deploy_trigger.sh`) but not deployed for MS3. |
-| Evidence | Screenshots and run links in [`docs/evidence/ms3/`](docs/evidence/ms3/README.md#classifier-tuning-and-pipeline). |
-
-### Results
-
-`needs_response` is whether the user has to reply; a false alarm says a reply is needed when it
-isn't. The held-out rows are the ones to report: those users were never used to tune anything.
-
-| Run | Where | Split (messages) | needs_response accuracy | Recall | Missed | False alarms | Label accuracy | W&B |
-|---|---|---|---|---|---|---|---|---|
-| prod_v1, run 1 | local | train (802) | 0.995 | 0.992 | 2 | 2 | 0.985 | [o37rbnbx](https://forge.coreweave.com/wandb/wsherwoodcollege-harvard-university/fixture-classifier/runs/o37rbnbx) |
-| prod_v1, run 2 | local | train (792 scored, 10 calls failed) | 0.996 | 1.000 | 0 | 3 | 0.990 | [fkfwzgbd](https://forge.coreweave.com/wandb/wsherwoodcollege-harvard-university/fixture-classifier/runs/fkfwzgbd) |
-| prod_v1 | Vertex AI custom job | train (802) | 0.998 | 1.000 | 0 | 2 | 0.989 | [miuw5neq](https://forge.coreweave.com/wandb/wsherwoodcollege-harvard-university/fixture-classifier/runs/miuw5neq) |
-| prod_v1 | Vertex AI pipeline (`evaluate` step) | train (802) | 0.996 | 1.000 | 0 | 3 | 0.989 | [bvdtpud4](https://forge.coreweave.com/wandb/wsherwoodcollege-harvard-university/fixture-classifier/runs/bvdtpud4) |
-| **prod_v1** | local | **held out (150)** | **0.980** | 0.961 | 2 | **1** | **1.000** | [xradpjzj](https://forge.coreweave.com/wandb/wsherwoodcollege-harvard-university/fixture-classifier/runs/xradpjzj) |
-| simple_v1 (six one-line labels, no rules) | local | held out (150) | 0.940 | 0.980 | 1 | 8 | 0.940 | [9lnwy9i1](https://forge.coreweave.com/wandb/wsherwoodcollege-harvard-university/fixture-classifier/runs/9lnwy9i1) |
-
-**What it shows:** on users the harness never saw, the labeling rules cut false alarms from 8 to
-1 and lift label accuracy from 0.940 to 1.000. Without the rules, Gemini treats cold sales
-emails and introductions between two other people as needing a reply. prod_v1's three held-out
-mistakes are two introductions addressed to the user (missed) and one confirmation that also asks
-for a phone number, which is a generator issue we are tracking. Full reports:
-`experiments/classifier_tuning/runs/*/report.md`.
-
-### Use the deployed classifier
-
-The dashboard uses the local classifier by default. To label emails with the one on Cloud Run:
-
-1. Sign in once with a Google account that has `roles/run.invoker` on the service (project owners have it):
-   ```sh
-   gcloud auth application-default login
-   ```
-2. Add this line to `.env` at the repo root (see `.env.example`):
-   ```sh
-   CLASSIFIER_URL=https://fixture-classifier-622192804476.us-east1.run.app
-   ```
-3. Start the web app as usual: `uv run uvicorn main:app --port 8501 --reload` in `src/frontend`, or
-   `docker compose up --build` (which mounts `~/.config/gcloud` read-only into the frontend).
-
-For an `https` URL, `src/frontend/classifier_client.py` sends a Google ID token with every request.
-It comes from your application-default credentials: refreshing your gcloud login returns one
-(its audience is gcloud's client id, which Cloud Run accepts, as with `gcloud auth print-identity-token`);
-a service account would instead get one for the service URL. The token is cached until 5 minutes
-before it expires (they last an hour), then fetched again. `http` URLs (local, Docker's `classifier`) get none.
-With no token (never signed in, expired login, offline) or a `403` from Cloud Run (no
-`roles/run.invoker`), the dashboard shows keyword tags and its "isn't reachable" notice, and the
-web app logs the error type only. Remove the line to go back to the local classifier.
-
-The [drafter](src/drafter/README.md) reads the same `CLASSIFIER_URL` (from your shell when run
-with `uv run`, from `.env` in Docker Compose) for the emails it has to classify itself, through
-an identical copy of `classifier_client.py` (a test in each service checks they stay the same).
-
-## MS4: design, CI and testing
-
-| Requirement | Where |
-|---|---|
-| Application design: UI and main user flow, solution and technical architecture, data flow and sequence diagrams, API contract, code organization | [`docs/design.md`](docs/design.md) |
-| Frontend and API, containerized, running locally | `docker compose up --build`, then the web app at http://localhost:8501 and the api at http://localhost:8000 ([Getting started](#getting-started)) |
-| CI: build, lint and tests on every pull request and push to main | [`.github/workflows/ci.yml`](.github/workflows/ci.yml): ruff, each project's tests with coverage, and the Docker images built and started for the system tests |
-| Unit, integration and system tests; coverage at least 50% | Tests next to the code in every project, plus [`tests/system`](tests/system/test_stack.py) against the running stack. Coverage is 68–97% per project; CI fails below 50% |
-| Test documentation | [`docs/testing.md`](docs/testing.md): strategy, tools and how to run every test yourself |
-
-## Layout
-
-```
-data/        three kinds of files (see docs/data/versions.md):
-             - tracked by DVC (`dvc pull`; don't edit by hand): data/source/ (data-v1 inputs),
-               data/raw/threads.jsonl, data/processed/messages.jsonl and manifest.json
-             - in git: data/eval/ (held-out classifier test set, never tune on it) and data/*.dvc
-             - only local: fixture.db, data/processed/run.json, the eval work/ and processed/ folders
-dvc.yaml     the data pipeline (ingest -> preprocess) for `dvc repro`; dvc.lock pins every hash
-docs/        design and testing docs, data notes, evidence of pipeline runs, and the app mock-up
-tests/system/  system tests against the running Docker Compose stack (see docs/testing.md)
-.github/     CI workflow (lint, tests with coverage, system tests)
-experiments/ one-off experiments, e.g. gemini_baseline/ (Gemini labeling the training data)
-samples/     fake sample data checked into the repo
-secrets/     local credentials (git-ignored)
-src/
-  ingest/      validates and deduplicates generated email threads
-  preprocess/  cleans threads into one record per message
-  rag/         embeds messages and threads with Vertex AI into ChromaDB (one-shot job)
-  api/         HTTP API: health check and search (one user's messages, with thread context)
-  classifier/  labels one email with Gemini (label, needs_response, reason)
-  drafter/     drafts a calendar-aware reply to one email; every time in it is checked in code; owns the
-               rules format (defaults and validation), stores nothing
-  tracker/     follows one scheduling thread to a booked meeting: its stage, and a ready event once both
-               sides agreed and the time passes every check (including the user's rules); stores nothing
-  chat/        answers questions about the user's emails and schedule: Gemini picks tools, code computes
-               every fact, and a grounding check rejects any date or time no tool result named; stores nothing
-  frontend/    web app: Google sign-in, dashboard with live email labels, Draft reply and Fixture's Gmail
-               drafts, each scheduling thread's stage and agreed meetings to approve, a settings page for
-               each user's rules, a background check that stages checked replies in Gmail drafts (never
-               sends) and tracks threads, and a chat page (which replaced the search page)
-```
-
-eval-v1 is frozen at tag eval-v1. Never used for tuning. Rule changes create eval-v1.1: `data/eval/v1.1/` is eval-v1 under labeling rules v1.5 (one answer changed).
-
-Each service under `src/` is its own [uv](https://docs.astral.sh/uv/) project with a `pyproject.toml`, `uv.lock`, `Dockerfile`, and `main.py`.
+| Metric | Today | Deploy only if |
+|---|---|---|
+| Recall on scheduling labels | 1.000 | ≥ 0.95 |
+| Accuracy on hard negatives (non-scheduling emails that mention dates or times) | 1.000 | ≥ 0.90 |
+| Label macro F1 | 1.000 | ≥ 0.95 |
+| `needs_response` recall | 0.961 | ≥ 0.94 |
 
 ## Getting started
+
+### Prerequisites
+
+- **Docker** with Compose v2 (Docker Desktop on a Mac), and [**uv**](https://docs.astral.sh/uv/)
+  (it installs Python 3.12 for each project).
+- The **gcloud CLI**, signed in with an account on project `fixture-ac215-96dhbm` that may use
+  Vertex AI: `gcloud auth application-default login` (the services call Gemini and embeddings with
+  these credentials; there are no API keys).
+- **DVC** for the data: `uv tool install "dvc[gs]==3.67.1"` (the bucket is readable by project
+  owners and editors).
+- `secrets/web_credentials.json`, the "Fixture Web" OAuth client, from a teammate (never commit it).
+- To sign in to the web app: a Google account listed as a **test user** on the OAuth consent screen.
+  Without one, the demo mode still works.
+- To deploy: project owner rights, `kubectl` and `gke-gcloud-auth-plugin`
+  (`gcloud components install kubectl gke-gcloud-auth-plugin`); see [Deploy to the cloud](#deploy-to-the-cloud-gke).
+
+### Setup
 
 1. Copy the settings template, then fill in `SESSION_SECRET` and `TOKEN_ENCRYPTION_KEY` (`.env.example` shows how):
 
@@ -168,13 +66,18 @@ Each service under `src/` is its own [uv](https://docs.astral.sh/uv/) project wi
    dvc pull
    ```
 
-3. Run the whole pipeline and app with one command. `GIT_COMMIT` is recorded in `data/processed/run.json` (not tracked) as the commit the run started from; the exact code for a data version is recorded in `dvc.lock` (see [`docs/data/versions.md`](docs/data/versions.md#which-code-made-this-data)). The input data (data-v1, see `docs/data/corpus_notes.md`) is now in `data/source/`:
+3. For Google sign-in, put `secrets/web_credentials.json` (from a teammate) in `secrets/`. The rest
+   of the app, including the demo chat, works without it.
 
-   ```sh
-   GIT_COMMIT=$(git rev-parse HEAD) docker compose up --build
-   ```
+### Run locally
 
-   Ran `docker compose` before `dvc pull`? On Linux, Docker created the data folders as root: run `sudo chown -R "$USER" data`, then `dvc pull`.
+Run the whole pipeline and app with one command. `GIT_COMMIT` is recorded in `data/processed/run.json` (not tracked) as the commit the run started from; the exact code for a data version is recorded in `dvc.lock` (see [`docs/data/versions.md`](docs/data/versions.md#which-code-made-this-data)). The input data (data-v1, see `docs/data/corpus_notes.md`) is now in `data/source/`:
+
+```sh
+GIT_COMMIT=$(git rev-parse HEAD) docker compose up --build
+```
+
+Ran `docker compose` before `dvc pull`? On Linux, Docker created the data folders as root: run `sudo chown -R "$USER" data`, then `dvc pull`.
 
 Startup order: `ingest` → `preprocess` → `rag` run once and exit, each waiting for the previous one to succeed. `rag` also waits for `chromadb` to be healthy. `api` starts after `rag` finishes, and `frontend` starts after `api` is healthy and `drafter`, `tracker` and `chat` have started. `classifier`, `drafter`, `tracker` and `chat` start on their own; until the classifier is up, the dashboard uses keyword tags, until the drafter is up, Draft reply and the settings page say so and the background check retries later, until the tracker is up, scheduling threads say "tracker down" and are retried, and until the chat is up, the chat page shows an error.
 
@@ -207,6 +110,289 @@ GOOGLE_CLOUD_PROJECT=fixture-ac215-96dhbm \
   uv run uvicorn main:app --port 8005 --reload      # chat (the web app finds it at CHAT_URL, default http://localhost:8005)
 uv add <package>                                    # add a dependency
 ```
+
+## Deploy to the cloud (GKE)
+
+The full guide, with what each script does, scaling, CI/CD, cost and troubleshooting, is
+[`docs/deployment.md`](docs/deployment.md). In short, as a project owner, from the repo root:
+
+```sh
+deploy/setup_cluster.sh              # once: Autopilot cluster, registry, static IP, Workload Identity, Secrets from .env
+#   then add https://<host>/auth/callback to the "Fixture Web" OAuth client (the script prints <host>)
+dvc pull && deploy/deploy.sh --index # build and push the images, apply deploy/k8s, wait, build the demo index
+kubectl -n fixture get managedcertificate fixture-cert -w   # wait until Active (15-60 min, first time only)
+deploy/smoke_test.sh https://<host>  # check the public app, saves docs/evidence/ms5/smoke_test.log
+uv run deploy/make_qr.py https://<host>   # docs/ms5/qr.png
+deploy/scaling_demo.sh               # scale up and down, saves docs/evidence/ms5/scaling_demo.log
+deploy/setup_github_ci.sh            # once: lets GitHub Actions deploy every merge to main
+deploy/teardown.sh --yes             # when done: deletes the cluster and the IP (stops the cost)
+```
+
+After that, every merge to `main` deploys itself (the CI `deploy` job), and a change to the
+classifier, its rules or the data code also starts the ML pipeline, which redeploys the classifier
+only if it passes the gate ([`docs/ml_workflow.md`](docs/ml_workflow.md)).
+
+## Usage
+
+Locally the web app is http://localhost:8501; deployed, it's the live URL above. Every example
+below works on both (the deployed services other than the web app are internal: reach one with
+`kubectl -n fixture port-forward svc/api 8000:8000`).
+
+### Demo mode (no sign-in)
+
+For anyone, including showcase visitors who aren't Google test users. Everything here is fake,
+generated email; nothing is stored.
+
+1. Open the app and click **Chat** (or "Ask the chat about a demo mailbox" on the sign-in page).
+2. Pick a demo mailbox and ask, for example (for `user_01`): *"When is my Larkmoor superday?"*,
+   *"How does Rohan like to meet?"*, *"Who wants to reschedule?"*
+3. The answer lists the emails it used, and **✓ Checked** means every date and time in it was found
+   in them, checked in code before you saw it.
+
+The same through HTTP:
+
+```sh
+curl -s -X POST http://localhost:8501/api/chat -H 'Content-Type: application/json' \
+  -d '{"mode": "demo", "mailbox": "user_01", "messages": [{"role": "user", "content": "Who wants to reschedule?"}]}'
+# {"reply": "...", "sources": [{...}], "tools_used": ["search_emails"], "grounded": true}
+```
+
+The demo is rate limited, because anyone can use it: 10 questions a minute and 100 a day per visitor
+(IP address), and 2,000 Gemini calls a day for all visitors together. Over a limit, `/api/chat` answers
+`429` with a `Retry-After` header and a message the chat page shows, e.g. `{"error": "You're asking
+faster than the demo allows (10 questions a minute). Wait a moment, then try again.", "code":
+"rate_minute"}` (other codes: `rate_day`, `demo_budget`). The limits are settings
+(`DEMO_CHAT_PER_MINUTE`, `DEMO_CHAT_PER_DAY`, `DEMO_GEMINI_CALLS_PER_DAY`; on GKE in the ConfigMap);
+signed-in chat isn't limited.
+
+The **About** page (`/about`) shows how the pipeline works and the live status of the api and its
+database.
+
+### Signed in with Google (test users)
+
+1. **Sign in with Google** and allow reading Gmail and Calendar. Optionally allow **Gmail drafts**
+   and **adding approved events** (without them Fixture stays read-only).
+2. **Settings:** your hours for each weekday, buffer between meetings, notice, how far ahead, default
+   meeting length, and which events are Fixed, Protected or Flexible.
+3. **Dashboard:** your next events and your 20 newest emails, each labeled (e.g. `proposed_times`,
+   "Needs response"). On one that needs a reply, **Draft reply in Gmail** opens a tab that drafts a
+   reply offering only times your calendar and rules allow, puts it in your Gmail drafts and opens
+   it in Gmail. You review it and send it yourself: **Fixture never sends email.**
+4. With Gmail drafts allowed, new scheduling emails get a checked draft automatically every few
+   minutes; anything it can't handle appears under **Needs your attention**, with the reason.
+5. **Scheduling threads** shows where each thread stands. When both sides agree on a time, click
+   **Review**, then **Add to my calendar** (no guests, no notifications).
+6. **Chat** about your own account: *"When am I free for 30 minutes this week?"*,
+   *"Which scheduling threads are waiting on me?"*
+
+Details: [Draft reply](#draft-reply), [Gmail drafts](#gmail-drafts-auto-draft),
+[Your rules](#your-rules-settings-page), [Scheduling threads](#scheduling-threads-and-approval).
+
+### The services' APIs
+
+Each service serves interactive docs at `/docs` (e.g. http://localhost:8000/docs). Locally, with
+Docker Compose running:
+
+```sh
+curl -s localhost:8000/health                       # {"status": "ok"}
+curl -s localhost:8000/users                        # the indexed demo mailboxes
+curl -s -X POST localhost:8000/search -H 'Content-Type: application/json' \
+  -d '{"user_id": "user_01", "query": "when is my superday?", "k": 3}'   # one mailbox only
+curl -s -X POST localhost:8002/classify -H 'Content-Type: application/json' \
+  -d @src/classifier/examples/proposed_times.json   # {"label": "proposed_times", "needs_response": true, ...}
+curl -s localhost:8003/rules/defaults               # the default rules (format v2)
+curl -s -X POST localhost:8003/rules/validate -H 'Content-Type: application/json' \
+  -d '{"rules": {"buffer_minutes": 15}}'            # {"valid": true, ...}
+```
+
+Every request and response shape: the [Data contract](#data-contract).
+
+## Known issues and limitations
+
+- **Google sign-in is limited to test users.** The OAuth consent screen is in Testing mode: only
+  listed test users can sign in, and their logins expire after about 7 days (sign in again).
+  Everyone else uses the demo mode. Publishing the app would need Google's verification of the
+  Gmail and Calendar permissions.
+- **The hostname is a placeholder.** `<IP>.sslip.io` depends on a free third-party DNS service, the
+  certificate takes up to an hour after the first deploy, and a new cluster gets a new IP, so a new
+  hostname and redirect URI. If Google refuses the sslip.io name as a redirect URI, use a domain
+  you control (`FIXTURE_HOST`).
+- **The grounding checks are literal and only about time.** The chat checks every date, clock time
+  and weekday in a reply against its tool results, and the drafter checks every time it offers
+  against your free slots. Neither checks names, places or other facts; a bare hour ("at 3"),
+  relative words ("tomorrow") and durations aren't checked; and a correct reply that rewrites a
+  time in a new form can be rejected (then you get a plain, code-written answer, `grounded: false`).
+- **CI never calls Gemini or Vertex AI** (no credentials in the test jobs). Model behavior is
+  tested by hand with scenario suites (drafter, tracker, chat) and, for the classifier, by the ML
+  gate. In CI the search index is empty, so search results themselves aren't tested there.
+- **The ML gate is small.** 150 generated messages from 2 held-out users, and it scores a copy of
+  the classifier's prompt (the `prod_v1` harness), which must be kept in sync by hand
+  ([details](docs/ml_workflow.md#limitations)). Generated email is cleaner than real email, so
+  real-world accuracy is lower than these scores.
+- **The web app and ChromaDB don't scale out.** Each keeps its data on a single-node disk (SQLite,
+  the vector index), so they run one replica each; the other five services scale.
+- **Cost.** The cluster costs about $3 a day while it runs, plus Gemini calls (about $0.003 per
+  classified email, about a cent per chat answer). The demo chat is public, so it is rate limited
+  (10 questions a minute and 100 a day per IP address, 2,000 Gemini calls a day in all; see
+  [Usage](#demo-mode-no-sign-in)). Visitors who share one address, such as a venue's Wi-Fi, share
+  the per-address limits; raise them in the ConfigMap for an event. Tear the cluster down after the course
+  (`deploy/teardown.sh --yes`).
+- **Fixture never sends email or invites anyone**, by design: you send the drafts yourself, and
+  approved events are added without guests.
+
+## Layout
+
+```
+data/        three kinds of files (see docs/data/versions.md):
+             - tracked by DVC (`dvc pull`; don't edit by hand): data/source/ (data-v1 inputs),
+               data/raw/threads.jsonl, data/processed/messages.jsonl and manifest.json
+             - in git: data/eval/ (held-out classifier test set, never tune on it) and data/*.dvc
+             - only local: fixture.db, data/processed/run.json, the eval work/ and processed/ folders
+dvc.yaml     the data pipeline (ingest -> preprocess) for `dvc repro`; dvc.lock pins every hash
+docs/        design, deployment, ML workflow and testing docs, data notes, evidence, the app mock-up, MS5 blog post and video script
+tests/system/  system tests and the api's integration tests against the running stack (see docs/testing.md)
+.github/     CI and CD (lint, tests with coverage, system and integration tests, manifest check, deploy on merge to main)
+deploy/      Kubernetes: manifests (deploy/k8s), cluster setup, deploy, scaling demo, smoke test, QR code (docs/deployment.md)
+experiments/ one-off experiments, e.g. gemini_baseline/ (Gemini labeling the training data)
+samples/     fake sample data checked into the repo
+secrets/     local credentials (git-ignored)
+src/
+  ingest/      validates and deduplicates generated email threads
+  preprocess/  cleans threads into one record per message
+  rag/         embeds messages and threads with Vertex AI into ChromaDB (one-shot job)
+  api/         HTTP API: health check and search (one user's messages, with thread context)
+  classifier/  labels one email with Gemini (label, needs_response, reason)
+  drafter/     drafts a calendar-aware reply to one email; every time in it is checked in code; owns the
+               rules format (defaults and validation), stores nothing
+  tracker/     follows one scheduling thread to a booked meeting: its stage, and a ready event once both
+               sides agreed and the time passes every check (including the user's rules); stores nothing
+  chat/        answers questions about the user's emails and schedule: Gemini picks tools, code computes
+               every fact, and a grounding check rejects any date or time no tool result named; stores nothing
+  pipeline/    the Vertex AI pipeline (data, held-out evaluation, the ML gate, classifier deploy) and its trigger
+  frontend/    web app: Google sign-in, dashboard with live email labels, Draft reply and Fixture's Gmail
+               drafts, each scheduling thread's stage and agreed meetings to approve, a settings page for
+               each user's rules, a background check that stages checked replies in Gmail drafts (never
+               sends) and tracks threads, and a chat page (which replaced the search page)
+```
+
+eval-v1 is frozen at tag eval-v1. Never used for tuning. Rule changes create eval-v1.1: `data/eval/v1.1/` is eval-v1 under labeling rules v1.5 (one answer changed).
+
+Each service under `src/` is its own [uv](https://docs.astral.sh/uv/) project with a `pyproject.toml`, `uv.lock`, `Dockerfile`, and `main.py`.
+
+## Earlier milestones
+
+Newest first. MS5 is [at the top](#ms5-kubernetes-cicd-and-the-ml-workflow).
+
+### MS4: design, CI and testing
+
+| Requirement | Where |
+|---|---|
+| Application design: UI and main user flow, solution and technical architecture, data flow and sequence diagrams, API contract, code organization | [`docs/design.md`](docs/design.md) |
+| Frontend and API, containerized, running locally | `docker compose up --build`, then the web app at http://localhost:8501 and the api at http://localhost:8000 ([Getting started](#getting-started)) |
+| CI: build, lint and tests on every pull request and push to main | [`.github/workflows/ci.yml`](.github/workflows/ci.yml): ruff, each project's tests with coverage, and the Docker images built and started for the system tests |
+| Unit, integration and system tests; coverage at least 50% | Tests next to the code in every project, plus [`tests/system`](tests/system/test_stack.py) against the running stack. Coverage was 68–97% per project; CI failed below 50% (70% since MS5) |
+| Test documentation | [`docs/testing.md`](docs/testing.md): strategy, tools and how to run every test yourself |
+
+### MS3: deployment and monitoring
+
+The `classifier` (labels one email with Gemini) runs on **Cloud Run**:
+https://fixture-classifier-622192804476.us-east1.run.app (project `fixture-ac215-96dhbm`,
+region `us-east1`). It requires authentication: a project owner grants a person
+`roles/run.invoker`, and that person sends `Authorization: Bearer $(gcloud auth print-identity-token)`.
+Details: [`src/classifier/README.md`](src/classifier/README.md#deployed-service-cloud-run).
+
+| Requirement | Where |
+|---|---|
+| Serverless deployment, redeploy steps | `src/classifier/deploy.sh`: one command builds the image with Cloud Build and deploys it (first time: `cloud/setup.sh`). It runs as its own service account (Vertex AI user + log writer only), scales 0 to 2 instances, and the image has the exact `docs/data/labeling_rules.md` from the deployed commit inside. See [Deploy and redeploy](src/classifier/README.md#deploy-and-redeploy). |
+| Monitoring | Structured JSON logs in Cloud Logging (one line per request: label, latency, tokens, errors; never email text), three log-based metrics, a dashboard (requests, error rate, p50/p95 latency, instances), an authenticated uptime check on `/health` and an error-rate email alert, all created by `src/classifier/cloud/monitoring.sh`. See [Monitoring](src/classifier/README.md#monitoring). |
+| Documented, tested API with examples | [`src/classifier/README.md`](src/classifier/README.md#endpoints) (endpoints, JSON, local and deployed examples, auth), fake requests in [`src/classifier/examples/`](src/classifier/examples/), tests in `src/classifier/test_*.py`. |
+| Deployed service answering curl | [`docs/evidence/ms3/cloud_run_curl.md`](docs/evidence/ms3/cloud_run_curl.md) (exact commands and responses), screenshots and cost in [`docs/evidence/ms3/`](docs/evidence/ms3/README.md). |
+
+Cost: about $0.003 per classified email (Gemini is ~98% of it; $0.006 from 2027), about $3 a
+month at low usage, $0 when idle.
+
+New in MS3 as well: the [`drafter`](src/drafter/README.md) service and the dashboard's **Draft
+reply** button ([below](#draft-reply)). The drafter's image is Cloud Run-ready but not deployed;
+it runs locally and in Docker Compose.
+
+### MS3: data, classifier tuning and the cloud pipeline
+
+We tune the classifier by changing its **harness** (the prompt, context and model settings
+around Gemini) and the **labeling rules**, not its weights. Every run is scored on generated
+emails whose correct answers are known, and every run is tracked in Weights & Biases.
+
+| Requirement | Where |
+|---|---|
+| Data (built and versioned) | [`src/generate`](src/generate/README.md) writes threads state-first: a seeded sampler fixes each thread's true state and labels, then Claude writes emails that must match it (checked in code). 240 new threads; 400 threads and 952 messages in all. The true state after every message is in `data/source/thread_states.jsonl`. Everything is versioned with **DVC** in `gs://fixture-ac215-96dhbm-dvc` (`dvc pull`, `dvc repro`; rules in [`docs/data/versions.md`](docs/data/versions.md)). |
+| Train/held-out split | `data/source/splits.json`: users 01–10 train, users 11–12 held out. Held-out runs are only reported, never used to change a harness or rule. |
+| Training (tuning) runs, serverless | [`experiments/classifier_tuning`](experiments/classifier_tuning/README.md): one run classifies a split with a harness and scores it. `cloud/run_vertex_job.sh` runs it as a **Vertex AI custom job** (image built with Cloud Build, service account `fixture-tuning`, W&B key from Secret Manager). |
+| Experiment tracking | **W&B** project `fixture-classifier`: each run logs the harness file and rules doc as artifacts, their hashes and the data version in its config, scores overall and by email type, and a table of every prediction. |
+| Automated pipeline | [`src/pipeline`](src/pipeline/pipeline.py): a **Vertex AI pipeline** `assemble → ingest → preprocess → evaluate`. `run_pipeline.sh --direct` runs it by hand. A Cloud Function trigger that starts it when new data lands in the bucket is built and ready (`deploy_trigger.sh`) but not deployed for MS3. |
+| Evidence | Screenshots and run links in [`docs/evidence/ms3/`](docs/evidence/ms3/README.md#classifier-tuning-and-pipeline). |
+
+#### Results
+
+`needs_response` is whether the user has to reply; a false alarm says a reply is needed when it
+isn't. The held-out rows are the ones to report: those users were never used to tune anything.
+
+| Run | Where | Split (messages) | needs_response accuracy | Recall | Missed | False alarms | Label accuracy | W&B |
+|---|---|---|---|---|---|---|---|---|
+| prod_v1, run 1 | local | train (802) | 0.995 | 0.992 | 2 | 2 | 0.985 | [o37rbnbx](https://forge.coreweave.com/wandb/wsherwoodcollege-harvard-university/fixture-classifier/runs/o37rbnbx) |
+| prod_v1, run 2 | local | train (792 scored, 10 calls failed) | 0.996 | 1.000 | 0 | 3 | 0.990 | [fkfwzgbd](https://forge.coreweave.com/wandb/wsherwoodcollege-harvard-university/fixture-classifier/runs/fkfwzgbd) |
+| prod_v1 | Vertex AI custom job | train (802) | 0.998 | 1.000 | 0 | 2 | 0.989 | [miuw5neq](https://forge.coreweave.com/wandb/wsherwoodcollege-harvard-university/fixture-classifier/runs/miuw5neq) |
+| prod_v1 | Vertex AI pipeline (`evaluate` step) | train (802) | 0.996 | 1.000 | 0 | 3 | 0.989 | [bvdtpud4](https://forge.coreweave.com/wandb/wsherwoodcollege-harvard-university/fixture-classifier/runs/bvdtpud4) |
+| **prod_v1** | local | **held out (150)** | **0.980** | 0.961 | 2 | **1** | **1.000** | [xradpjzj](https://forge.coreweave.com/wandb/wsherwoodcollege-harvard-university/fixture-classifier/runs/xradpjzj) |
+| simple_v1 (six one-line labels, no rules) | local | held out (150) | 0.940 | 0.980 | 1 | 8 | 0.940 | [9lnwy9i1](https://forge.coreweave.com/wandb/wsherwoodcollege-harvard-university/fixture-classifier/runs/9lnwy9i1) |
+
+**What it shows:** on users the harness never saw, the labeling rules cut false alarms from 8 to
+1 and lift label accuracy from 0.940 to 1.000. Without the rules, Gemini treats cold sales
+emails and introductions between two other people as needing a reply. prod_v1's three held-out
+mistakes are two introductions addressed to the user (missed) and one confirmation that also asks
+for a phone number, which is a generator issue we are tracking. Full reports:
+`experiments/classifier_tuning/runs/*/report.md`.
+
+#### Use the deployed classifier
+
+The dashboard uses the local classifier by default. To label emails with the one on Cloud Run:
+
+1. Sign in once with a Google account that has `roles/run.invoker` on the service (project owners have it):
+   ```sh
+   gcloud auth application-default login
+   ```
+2. Add this line to `.env` at the repo root (see `.env.example`):
+   ```sh
+   CLASSIFIER_URL=https://fixture-classifier-622192804476.us-east1.run.app
+   ```
+3. Start the web app as usual: `uv run uvicorn main:app --port 8501 --reload` in `src/frontend`, or
+   `docker compose up --build` (which mounts `~/.config/gcloud` read-only into the frontend).
+
+For an `https` URL, `src/frontend/classifier_client.py` sends a Google ID token with every request.
+It comes from your application-default credentials: refreshing your gcloud login returns one
+(its audience is gcloud's client id, which Cloud Run accepts, as with `gcloud auth print-identity-token`);
+a service account would instead get one for the service URL. The token is cached until 5 minutes
+before it expires (they last an hour), then fetched again. `http` URLs (local, Docker's `classifier`) get none.
+With no token (never signed in, expired login, offline) or a `403` from Cloud Run (no
+`roles/run.invoker`), the dashboard shows keyword tags and its "isn't reachable" notice, and the
+web app logs the error type only. Remove the line to go back to the local classifier.
+
+The [drafter](src/drafter/README.md) reads the same `CLASSIFIER_URL` (from your shell when run
+with `uv run`, from `.env` in Docker Compose) for the emails it has to classify itself, through
+an identical copy of `classifier_client.py` (a test in each service checks they stay the same).
+
+### Milestone 2 deliverables
+
+Where each Milestone 2 requirement lives in this repo:
+
+| Requirement | Where |
+|---|---|
+| Environment setup and documentation | [Getting started](#getting-started) (Docker + `uv`). Running containers: `docs/evidence/running_containers.png` and [`compose_ps.txt`](docs/evidence/compose_ps.txt). |
+| Containerized pipeline, one command | [`docker-compose.yml`](docker-compose.yml): `ingest` → `preprocess` → `rag` → `api` → `frontend`, started with `docker compose up --build`. Each service has its own `Dockerfile` and `pyproject.toml` (managed with `uv`). |
+| Data and version tracking | Every stage logs the sha256 of what it reads and writes; `preprocess` writes `manifest.json` (counts, hashes, git commit); each ChromaDB collection stores its input hash. See the [evidence README](docs/evidence/README.md#data-version). |
+| Pipeline logs and sample input/output | [`full_pipeline_run.log`](docs/evidence/full_pipeline_run.log), [`preprocess_examples.json`](docs/evidence/preprocess_examples.json) (before/after), [`samples/`](samples/) (small fake inputs). |
+| RAG: collection, chunking, vector database | `ingest` + `preprocess` (collection and cleaning), [`src/rag`](src/rag/README.md) (chunking, embeddings, one ChromaDB collection per user). |
+| One end-to-end retrieval example | [`retrieval_example.md`](docs/evidence/retrieval_example.md) (query → retrieved context) and [`api_search_response.json`](docs/evidence/api_search_response.json) (the same through the API). [`retrieval_check.md`](docs/evidence/retrieval_check.md) scores 47 example queries (Will's 15 plus 32 added in Milestone 3) for quality and per-user isolation; [`rag_experiments.md`](docs/evidence/rag_experiments.md) logs every setup we scored. |
+| Mock-up and app skeleton | [`docs/mockup/`](docs/mockup/README.md) (screens, Milestone 1 wireframe, what changed). Working skeleton: [`src/frontend`](src/frontend) (search and "How it works" pages) calling [`src/api`](src/api/README.md) (`GET /users`, `POST /search`). |
+| Tests | `uv run pytest` in each service folder under `src/`. |
 
 ## Draft reply
 
@@ -606,10 +792,13 @@ nothing; the web app gathers the signed-in user's data and sends it with each re
     "sources": [{"kind": "email", "id": "abc123", "thread_id": "t1", "title": "Northbridge interview",
                  "detail": "From: recruiter@northbridge.example · Nov 10"}],
     "tools_used": ["search_emails"],
-    "grounded": true
+    "grounded": true,
+    "gemini_calls": 2
   }
   ```
 
+  - `gemini_calls`: how many Gemini calls the answer made, the grounding retry included (added in MS5;
+    the web app counts them against the public demo's daily budget and never shows them).
   - `sources`: what the reply relied on, from the tool results (never invented by the model), at most 10.
     `kind` is `email`, `event`, `free_time` or `thread`. `id` and `thread_id` are present for emails and
     threads (`null` otherwise); the web app turns a thread id into a Gmail link in account mode.

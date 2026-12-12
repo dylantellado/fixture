@@ -9,6 +9,8 @@ Gemini or Vertex AI, so they only use paths that don't reach a model: health che
 container-to-container links, sign-in protection, the drafter's rules checks and the chat's
 request validation.
 Set FRONTEND_URL, API_URL, CLASSIFIER_URL, DRAFTER_URL, TRACKER_URL, CHAT_URL or CHROMA_URL to test another host.
+
+The api's own integration tests (its HTTP contract against a real ChromaDB) are in test_api.py.
 """
 
 import os
@@ -40,8 +42,8 @@ def get(url: str, **kwargs) -> httpx.Response:
 
 # --- Every service is up -------------------------------------------------------------------
 
-@pytest.mark.parametrize("base", [API, CLASSIFIER, DRAFTER, TRACKER, CHAT],
-                         ids=["api", "classifier", "drafter", "tracker", "chat"])
+@pytest.mark.parametrize("base", [FRONTEND, API, CLASSIFIER, DRAFTER, TRACKER, CHAT],
+                         ids=["frontend", "api", "classifier", "drafter", "tracker", "chat"])
 def test_service_health(base):
     response = get(f"{base}/health")
     assert response.status_code == 200

@@ -1,0 +1,89 @@
+# ChromaDB: the vector database behind search (one collection per demo user). Its data lives on a
+# persistent disk, so a restarted or rescheduled pod keeps the index; the rag-index job
+# (jobs/rag-index.yaml) fills it. Reachable only inside the cluster, at chromadb:8001.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: chroma-data
+  namespace: fixture
+  labels:
+    app: chromadb
+spec:
+  accessModes: [ReadWriteOnce]  # one node at a time, hence one replica and the Recreate strategy below
+  storageClassName: standard-rwo
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: chromadb
+  namespace: fixture
+  labels:
+    app: chromadb
+spec:
+  replicas: 1  # a single writer on a single disk: don't scale this one
+  strategy:
+    type: Recreate  # stop the old pod before the new one mounts the disk
+  selector:
+    matchLabels:
+      app: chromadb
+  template:
+    metadata:
+      labels:
+        app: chromadb
+    spec:
+      serviceAccountName: fixture-basic
+      enableServiceLinks: false  # no *_PORT variables from other Services (they could clash with settings)
+      containers:
+        - name: chromadb
+          image: chromadb/chroma:1.5.9  # the same pinned image as docker-compose.yml
+          ports:
+            - name: http
+              containerPort: 8000
+          # ChromaDB has no /health; its heartbeat is the equivalent.
+          readinessProbe:
+            httpGet:
+              path: /api/v2/heartbeat
+              port: http
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /api/v2/heartbeat
+              port: http
+            initialDelaySeconds: 20
+            periodSeconds: 20
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: 500m
+              memory: 1Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+          volumeMounts:
+            - name: data
+              mountPath: /data  # where the image persists collections (as in docker-compose.yml)
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: chroma-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: chromadb
+  namespace: fixture
+  labels:
+    app: chromadb
+spec:
+  selector:
+    app: chromadb
+  ports:
+    - name: http
+      port: 8001        # same port as on a laptop (docker-compose maps 8001 -> 8000)
+      targetPort: http

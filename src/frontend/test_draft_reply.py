@@ -402,9 +402,10 @@ def test_drafts_are_not_stored_or_logged(google, browser, caplog, monkeypatch):
     assert "draft message_id=m3 status=drafted" in caplog.text
     with sqlite3.connect(main.DATA_DIR / "fixture.db") as db:  # ...and the database doesn't
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")]
-        # Fixture's own tables: none can hold a draft (auto_drafts keeps ids, statuses and a fingerprint).
-        assert sorted(tables) == ["auto_draft", "auto_drafts", "classifications", "tracked_threads", "user_rules",
-                                  "users"]
+        # Fixture's own tables: none can hold a draft (auto_drafts keeps ids, statuses and a fingerprint;
+        # demo_usage only the demo chat's daily counts).
+        assert sorted(tables) == ["auto_draft", "auto_drafts", "classifications", "demo_usage", "tracked_threads",
+                                  "user_rules", "users"]
         for table in tables:
             assert marker not in json.dumps(db.execute(f"SELECT * FROM {table}").fetchall(), default=str)
 

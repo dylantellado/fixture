@@ -1,0 +1,49 @@
+# Non-secret settings shared by every pod (each reads only the ones it uses). The values match
+# docker-compose.yml, with Kubernetes service names instead of Compose ones. Secrets
+# (SESSION_SECRET, TOKEN_ENCRYPTION_KEY, the OAuth client file) are NOT here: they are the
+# Secrets fixture-web-secrets and fixture-oauth-client, created by deploy/setup_cluster.sh.
+# deploy/render_manifests.sh fills in the double-underscore placeholders.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: fixture-config
+  namespace: fixture
+data:
+  # Vertex AI. Gemini is called on the "global" endpoint; embeddings in us-central1.
+  GOOGLE_CLOUD_PROJECT: "__PROJECT_ID__"
+  GOOGLE_CLOUD_LOCATION: "global"
+  GEMINI_MODEL: "gemini-3.8-flash"
+  EMBEDDING_MODEL: "gemini-embedding-001"
+  EMBEDDING_LOCATION: "us-central1"
+  # Each service's own thinking budget (the classifier, drafter and tracker all read
+  # GEMINI_THINKING_BUDGET, so each Deployment maps its own key to it). The classifier's must
+  # match experiments/classifier_tuning/harnesses/prod_v1.yaml, which the ML gate scores
+  # (src/pipeline/test_gate.py checks).
+  CLASSIFIER_THINKING_BUDGET: "128"
+  DRAFTER_THINKING_BUDGET: "512"
+  TRACKER_THINKING_BUDGET: "512"
+  CHAT_THINKING_BUDGET: "512"
+  # Where the services find each other (cluster DNS names of the Services).
+  CHROMA_HOST: "chromadb"
+  CHROMA_PORT: "8001"
+  API_URL: "http://api:8000"
+  CLASSIFIER_URL: "http://classifier:8002"
+  DRAFTER_URL: "http://drafter:8003"
+  TRACKER_URL: "http://tracker:8004"
+  CHAT_URL: "http://chat:8005"
+  # Web app. Google sends the browser back here after sign-in; this exact URL must be listed
+  # under the "Fixture Web" OAuth client's authorized redirect URIs.
+  REDIRECT_URI: "https://__HOST__/auth/callback"
+  # The background check (Gmail drafts and thread tracking); never sends email.
+  AUTO_DRAFT: "on"
+  AUTO_DRAFT_INTERVAL_SECONDS: "180"
+  # The public demo chat's limits (src/frontend/demo_limits.py): questions per visitor (IP address)
+  # per minute and per UTC day, and Gemini calls per UTC day for all visitors together. Raise the
+  # per-visitor ones for an event where many visitors share one Wi-Fi address, then
+  # `kubectl -n fixture rollout restart deployment/frontend`.
+  DEMO_CHAT_PER_MINUTE: "10"
+  DEMO_CHAT_PER_DAY: "100"
+  DEMO_GEMINI_CALLS_PER_DAY: "2000"
+  # Google's load balancer appends "<client ip>, <load balancer ip>" to X-Forwarded-For: the
+  # visitor is the 2nd entry from the right (the leftmost can be made up by the browser).
+  FORWARDED_CLIENT_INDEX: "2"

@@ -32,8 +32,9 @@ def test_a_valid_request_gets_the_contracts_shape(use):
     response = client.post("/chat", json=account_request("when is my interview?"))
     assert response.status_code == 200
     body = response.json()
-    assert set(body) == {"reply", "sources", "tools_used", "grounded"}
+    assert set(body) == {"reply", "sources", "tools_used", "grounded", "gemini_calls"}
     assert body["grounded"] is True and body["tools_used"] == ["scheduling_threads"]
+    assert body["gemini_calls"] == 2  # pick the tool, then answer (the web app counts these for the demo)
     assert body["sources"][0] == {"kind": "thread", "id": "t-north", "thread_id": "t-north",
                                   "title": "Northbridge first-round interview",
                                   "detail": "With Jordan Lee · time agreed · Mon, Dec 7, 11:00–11:30 AM EST"}

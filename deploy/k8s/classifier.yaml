@@ -1,0 +1,79 @@
+# classifier: labels one email with Gemini (label, needs_response, reason). Stateless.
+#
+# Its image is the one exception to "every deploy runs this commit": only the ML gate changes it.
+# The Vertex AI pipeline (src/pipeline) scores the classifier on the held-out users, and its deploy
+# step sets this Deployment's image only when every threshold passes (docs/ml_workflow.md).
+# deploy/deploy.sh therefore keeps whatever image is running; only the very first deploy (no
+# classifier yet) uses the image built from the deployed commit. The image holds the exact
+# docs/data/labeling_rules.md of its commit (src/classifier/cloud/build_context.sh).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: classifier
+  namespace: fixture
+  labels:
+    app: classifier
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: classifier
+  template:
+    metadata:
+      labels:
+        app: classifier
+    spec:
+      serviceAccountName: fixture-vertex  # Workload Identity: Gemini on Vertex AI
+      enableServiceLinks: false
+      containers:
+        - name: classifier
+          image: __CLASSIFIER_IMAGE__
+          ports:
+            - name: http
+              containerPort: 8002
+          envFrom:
+            - configMapRef:
+                name: fixture-config
+          env:
+            - name: GEMINI_THINKING_BUDGET
+              valueFrom:
+                configMapKeyRef:
+                  name: fixture-config
+                  key: CLASSIFIER_THINKING_BUDGET
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 20
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: 500m
+              memory: 1Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: classifier
+  namespace: fixture
+  labels:
+    app: classifier
+spec:
+  selector:
+    app: classifier
+  ports:
+    - name: http
+      port: 8002
+      targetPort: http

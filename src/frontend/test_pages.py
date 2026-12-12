@@ -110,6 +110,21 @@ def test_about_page_shows_status_and_mailboxes(api, monkeypatch):
     assert 'href="/about" aria-current="page">How it works' in response.text
 
 
+def test_health_answers_without_calling_anything(monkeypatch):
+    # Kubernetes and the load balancer call /health every few seconds: it must not reach the api.
+    monkeypatch.setattr(api_client, "is_healthy", raise_(AssertionError("called the api")))
+    monkeypatch.setattr(api_client, "list_users", raise_(AssertionError("called the api")))
+    response = client.get("/health")
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
+
+
+def test_health_works_signed_out_and_shows_no_user_data():
+    response = TestClient(main.app).get("/health")  # a fresh client: no session cookie
+    assert response.json() == {"status": "ok"}
+    assert "set-cookie" not in response.headers
+
+
 def test_about_page_when_api_is_down(monkeypatch):
     monkeypatch.setattr(api_client, "is_healthy", lambda: False)
     response = client.get("/about")
