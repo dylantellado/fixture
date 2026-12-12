@@ -28,8 +28,11 @@ On the machine you deploy from (a project owner's):
 
 - `gcloud`, signed in: `gcloud auth login` and `gcloud config set project fixture-ac215-96dhbm`
 - `kubectl` and the GKE auth plugin: `gcloud components install kubectl gke-gcloud-auth-plugin`
-- Docker with `buildx` (Docker Desktop has it). Images are built for `linux/amd64`; on an Apple
-  Silicon Mac that is emulated, so the first build takes 10–20 minutes.
+- Nothing to build images with: `deploy/deploy.sh` builds them with **Cloud Build** in the project
+  (as `fixture-builder@`, set up for the classifier in MS3; about 2–4 minutes per image the first
+  time), so only the source leaves your machine. `IMAGE_BUILDER=docker deploy/deploy.sh` builds
+  with local Docker `buildx` instead (needs a few GB of disk; emulated and slower on an Apple
+  Silicon Mac); CI uses that.
 - `uv`, and DVC with the data pulled (`dvc pull`, see [`data/versions.md`](data/versions.md)), for
   the demo index
 - `.env` with `SESSION_SECRET` and `TOKEN_ENCRYPTION_KEY`, and `secrets/web_credentials.json` (the
@@ -68,7 +71,7 @@ deploy/setup_github_ci.sh
 ```
 
 What `deploy/deploy.sh` does: tags every image with the commit (12 characters) and builds only
-committed code (`git archive`), skips images that already exist, points `kubectl` at the cluster,
+committed code (`git archive`) with Cloud Build (or `IMAGE_BUILDER=docker`), skips images that already exist, points `kubectl` at the cluster,
 renders `deploy/k8s/` and applies it, then waits for each Deployment's rollout. The classifier
 keeps the image it runs: only the ML gate changes it ([`ml_workflow.md`](ml_workflow.md)); on the
 very first deploy it gets the deployed commit's image. With `--index`, it loads

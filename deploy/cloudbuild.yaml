@@ -1,0 +1,13 @@
+# Cloud Build config used by build_images.sh (the default IMAGE_BUILDER=cloudbuild): build one
+# service's image from the folder build_images.sh uploads and push it to Artifact Registry.
+# _IMAGE is set by build_images.sh, e.g. us-east1-docker.pkg.dev/fixture-ac215-96dhbm/fixture/api:<commit>.
+# Cloud Build's machines are linux/amd64, like GKE's nodes, so nothing is emulated.
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args: ["build", "--tag", "${_IMAGE}", "."]
+images:
+  - "${_IMAGE}"
+options:
+  # Build logs go to Cloud Logging only (required when building as our own service account,
+  # fixture-builder@, which has no access to a logs bucket).
+  logging: CLOUD_LOGGING_ONLY

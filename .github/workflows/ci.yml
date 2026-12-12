@@ -156,6 +156,8 @@ jobs:
       # Images tagged with the commit; the classifier keeps its image (only the ML gate changes it).
       - name: Build, push, apply and wait for the rollout
         run: deploy/deploy.sh --tag "${GITHUB_SHA::12}"
+        env:
+          IMAGE_BUILDER: docker  # build here and push: the CI account may push images, not run Cloud Build
       - name: Did this push change the classifier, its rules or the data pipeline?
         id: changes
         env:

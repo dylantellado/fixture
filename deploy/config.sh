@@ -22,6 +22,12 @@ SERVICES="api chat classifier drafter frontend rag tracker"
 GKE_SA="fixture-gke@${PROJECT_ID}.iam.gserviceaccount.com"
 TUNING_SA="fixture-tuning@${PROJECT_ID}.iam.gserviceaccount.com"
 CI_SA="fixture-github-ci@${PROJECT_ID}.iam.gserviceaccount.com"
+#   BUILD_SA     what Cloud Build runs as when build_images.sh builds the images (created for the
+#                classifier in MS3 by src/classifier/cloud/setup.sh: push to the "fixture"
+#                repository, read the uploaded source, write build logs). BUILD_BUCKET is where
+#                Cloud Build stages the uploaded source.
+BUILD_SA="fixture-builder@${PROJECT_ID}.iam.gserviceaccount.com"
+BUILD_BUCKET="gs://${PROJECT_ID}_cloudbuild"
 GITHUB_REPO="${GITHUB_REPO:-dylantellado/fixture}"
 
 # The public address: a reserved global IP, and a hostname that resolves to it through sslip.io

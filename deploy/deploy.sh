@@ -8,11 +8,12 @@
 #   deploy/deploy.sh --tag 0123abcd4567  deploy images already pushed with this tag (CI passes the commit)
 #   deploy/deploy.sh --no-build          don't build; the images for the tag must exist
 #   deploy/deploy.sh --classifier-image IMAGE   force the classifier's image (e.g. roll back); see below
+#   IMAGE_BUILDER=docker deploy/deploy.sh       build with local Docker instead of Cloud Build (CI does)
 #
 # Steps:
 #   1. Tag = the commit (12 characters). Only committed code is built (build_images.sh).
 #   2. Hostname = the reserved IP as <a-b-c-d>.sslip.io (or FIXTURE_HOST).
-#   3. Build and push every image that doesn't exist yet.
+#   3. Build and push every image that doesn't exist yet (Cloud Build by default; build_images.sh).
 #   4. Point kubectl at the cluster.
 #   5. The classifier keeps the image it runs: only the ML gate changes it (src/pipeline,
 #      docs/ml_workflow.md). On the very first deploy there is none, so it gets this commit's.
