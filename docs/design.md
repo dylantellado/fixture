@@ -36,7 +36,7 @@ flowchart LR
     google[(Google: Gmail and Calendar)]
     gemini[(Vertex AI: Gemini and embeddings)]
 
-    subgraph app [Fixture, Docker Compose]
+    subgraph app [Fixture: Docker Compose on a laptop, GKE in the cloud]
         frontend[frontend<br/>web app :8501]
         classifier[classifier<br/>:8002]
         drafter[drafter<br/>:8003]
@@ -68,13 +68,15 @@ flowchart LR
 | Component | Job | Owner |
 |---|---|---|
 | `frontend` | The only part that holds Google credentials. Signs users in, reads their mail and calendar, stores rules and logins (encrypted), runs the background check (auto-drafts and thread tracking), writes Gmail drafts, and adds meetings the user approved. | Dylan |
-| `classifier` | Labels one email in its thread: label, `needs_response`, one-line reason. Deployed on Cloud Run (MS3). | Dylan |
+| `classifier` | Labels one email in its thread: label, `needs_response`, one-line reason. Runs in GKE with the rest (MS5); its image changes only through the ML gate. The MS3 Cloud Run service still exists. | Dylan |
 | `drafter` | Drafts a reply to one email. Code computes the free times from the calendar and rules; Gemini writes the text; code checks it. It owns the rules format and stores nothing. | Dylan |
 | `tracker` | Says where each scheduling thread stands (waiting on you, waiting on them, time agreed, ...) and, when both sides agreed, returns an event checked against the user's full rules. Holds no Google credentials. | Dylan |
 | `chat` | Answers questions about the user's emails and schedule. Gemini picks tools; the tools (code) look things up and compute free times with the drafter's rules code; a grounding check rejects any date or time no tool result named. Holds no Google credentials, stores nothing. | Will |
 | `api` + `chromadb` | Search over each user's past messages (one ChromaDB collection per user, never mixed). | Dylan |
 | `generate` → `ingest` → `preprocess` → `rag` | The data pipeline: generate fictional threads with known answers, validate, clean and anonymize, then embed into ChromaDB. Versioned with DVC. | Will (`rag`: Dylan) |
 | `experiments/classifier_tuning` | Scores classifier prompt and rule changes on the generated data, tracked in W&B; runs on Vertex AI. | Will |
+| `src/pipeline` | The Vertex AI pipeline: rebuilds the data, scores the classifier on held-out users, and deploys it only if it passes the gate (`gate.py`). | Will (gate and deploy step: Dylan) |
+| `deploy/` | Kubernetes manifests and the scripts that create the cluster, deploy, scale and smoke-test it. | Dylan |
 
 ## Technical architecture
 
@@ -88,8 +90,11 @@ flowchart LR
   (search). Calls use Google application-default credentials: no API keys in the repo.
 - **Storage:** SQLite (`data/fixture.db`) for logins (encrypted with Fernet), rules, label cache and
   auto-draft activity. ChromaDB for vectors. DVC with a GCS bucket for datasets.
-- **Cloud:** Cloud Run (classifier), Cloud Logging and Monitoring, Vertex AI custom jobs and
-  pipelines, Secret Manager (W&B key).
+- **Cloud:** GKE Autopilot runs the whole app (MS5): images in Artifact Registry, an HTTPS load
+  balancer with a Google-managed certificate in front of the web app, Workload Identity for Vertex AI
+  (no key files), and GitHub Actions deploying through Workload Identity Federation. Also Cloud Run
+  (the MS3 classifier), Cloud Logging and Monitoring, Vertex AI custom jobs and pipelines, a Cloud
+  Function that starts the pipeline on new data, and Secret Manager (W&B key).
 - **Patterns:**
   - **Model proposes, code decides.** The model never chooses a time; code computes free slots,
     and a checker rejects any draft that offers a time outside them. A failed draft is retried
@@ -117,6 +122,83 @@ failing reply gets one retry with the problems listed; if it still fails, code w
 from the tool results and marks it `grounded: false`. The `sources` under a reply come only from
 tool results. Details: [`src/chat/README.md`](../src/chat/README.md).
 
+## Deployment on Kubernetes (MS5)
+
+The same images as Docker Compose, on a GKE Autopilot cluster (project `fixture-ac215-96dhbm`,
+`us-east1`). Only the web app is public; every other service has a cluster-internal address. How to
+create, deploy, scale and tear it down: [`deployment.md`](deployment.md).
+
+```mermaid
+flowchart LR
+    visitor([Browser or phone])
+    google[(Gmail and Calendar)]
+    vertex[(Vertex AI:<br/>Gemini, embeddings)]
+    registry[(Artifact Registry<br/>images tagged by commit)]
+
+    subgraph gke [GKE Autopilot cluster, namespace fixture]
+        lb[Ingress: HTTPS load balancer<br/>managed certificate, static IP]
+        fe[frontend :8501<br/>1 replica, disk for fixture.db]
+        api[api :8000<br/>autoscaled 1-3]
+        chat[chat :8005<br/>autoscaled 1-3]
+        cls[classifier :8002]
+        dr[drafter :8003]
+        tr[tracker :8004]
+        chroma[(chromadb :8001<br/>persistent disk)]
+        job[[rag-index Job<br/>builds the demo index]]
+    end
+
+    visitor -->|https| lb --> fe
+    fe --> api
+    fe --> chat
+    fe --> cls
+    fe --> dr
+    fe --> tr
+    chat -->|demo search| api
+    dr --> cls
+    api --> chroma
+    job --> chroma
+    fe <-->|each user's own OAuth login| google
+    wi[Workload Identity<br/>fixture-vertex = fixture-gke@<br/>no key files]
+    api & chat & cls & dr & tr & job --> wi
+    wi --> vertex
+    registry -.->|images| gke
+```
+
+| Kubernetes object | What it does |
+|---|---|
+| Deployment + Service per service | Readiness and liveness probes on `/health` (ChromaDB: its heartbeat), CPU and memory requests and limits |
+| HorizontalPodAutoscaler (api, chat) | 1 to 3 replicas at 70% CPU: the showcase's demo chat goes through both |
+| PersistentVolumeClaim (chromadb, frontend) | ChromaDB's index and the web app's SQLite database survive restarts. One replica each (a disk attaches to one node) |
+| ConfigMap `fixture-config` | Every non-secret setting (model names, service URLs, redirect URI) |
+| Secrets `fixture-web-secrets`, `fixture-oauth-client` | Created from local files by `deploy/setup_cluster.sh`; only their names are in git |
+| Job `rag-index` | Embeds the fictional demo corpus into ChromaDB (from the ConfigMap `rag-corpus`) |
+| Ingress + ManagedCertificate + FrontendConfig + BackendConfig | Public HTTPS (Google sign-in requires it), http to https redirect, a 180 s timeout for slow model calls |
+| ServiceAccount `fixture-vertex` | Workload Identity to `fixture-gke@` (Vertex AI user, log writer). The web app and ChromaDB run as `fixture-basic`, with no Google identity |
+
+## CI/CD and the ML gate (MS5)
+
+Every pull request is linted and tested; a merge to main deploys. The classifier is the one service
+whose behavior depends on a model and rules, so its image only changes after the Vertex AI pipeline
+has scored it on the held-out users and every threshold passed. Details:
+[`ml_workflow.md`](ml_workflow.md) and [`testing.md`](testing.md).
+
+```mermaid
+flowchart LR
+    pr([Pull request]) --> ci[CI: lint, unit tests,<br/>coverage of at least 70%,<br/>API integration tests,<br/>manifest check]
+    ci -->|merge to main| deployjob[deploy job:<br/>build and push images,<br/>kubectl apply, rollout]
+    deployjob --> cluster[(GKE: every service<br/>but the classifier)]
+    deployjob -->|classifier, rules or<br/>data code changed| a
+    data([New data version<br/>uploaded]) --> trigger[Cloud Function<br/>trigger] --> a
+
+    subgraph pipeline [Vertex AI pipeline]
+        direction LR
+        a[assemble] --> i[ingest] --> p[preprocess] --> e[evaluate<br/>held-out users<br/>11 and 12] --> v{validate:<br/>4 thresholds}
+    end
+
+    v -->|all pass| d[deploy step:<br/>set the classifier's<br/>image, rollout] --> classifier[(GKE classifier)]
+    v -->|any fails| stop[run fails,<br/>classifier unchanged]
+```
+
 ## Data flow
 
 Two flows: the search pipeline over fake data, and live email for a signed-in user.
@@ -129,7 +211,7 @@ flowchart TB
     src --> ingest[ingest<br/>validate and dedup] --> raw[(data/raw/threads.jsonl)]
     raw --> pre[preprocess<br/>clean, anonymize, one row per message] --> proc[(data/processed/messages.jsonl)]
     proc --> rag[rag<br/>chunk and embed with Vertex AI] --> chroma[(ChromaDB<br/>one collection per user)]
-    chroma --> api[api<br/>POST /search, one user only] --> searchpage[frontend /search]
+    chroma --> api[api<br/>POST /search, one user only] --> chatpage[chat, demo mode<br/>search_emails tool]
 ```
 
 **Live email** (a signed-in user's real Gmail and Calendar; nothing here is stored except labels,
@@ -220,10 +302,11 @@ src/                 one folder per service; each is a uv project with its own D
   api/ classifier/ drafter/ tracker/ chat/    backend services (HTTP + JSON)
   generate/ ingest/ preprocess/ rag/ pipeline/    data science: data generation and the data pipeline
 experiments/         one-off experiments and tuning runs, each its own uv project
-tests/system/        system tests against the running Docker Compose stack
-docs/                design (this page), testing, data notes, mockups, evidence
+tests/system/        system tests and API integration tests against the running Docker Compose stack
+deploy/              Kubernetes manifests (deploy/k8s) and the setup, deploy, scaling and smoke-test scripts
+docs/                design (this page), deployment, ML workflow, testing, data notes, mockups, evidence
 data/ samples/       DVC-tracked datasets; small fake samples safe to commit
-.github/workflows/   CI (see testing.md)
+.github/workflows/   CI and the deploy on merge to main (see testing.md and deployment.md)
 ```
 
 Frontend, backend and data science code are separate folders and separate containers. Shared logic
