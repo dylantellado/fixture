@@ -5,6 +5,9 @@
 #
 #   build_image.sh tuning   experiments/classifier_tuning code + harnesses + labeling_rules.md
 #   build_image.sh data     src/generate, src/ingest, src/preprocess (the pipeline's data steps)
+#
+# IMAGE_BUILDER=docker builds with local docker buildx (linux/amd64) instead of Cloud Build. CI uses
+# it, so GitHub Actions only needs to push images, not run Cloud Build. Same contents, same tag.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 source "$here/config.sh"
@@ -44,9 +47,14 @@ if gcloud artifacts docker images describe "$image" --project "$PROJECT_ID" >/de
   echo "== Image $image already exists" >&2
 else
   echo "== Building $image" >&2
-  gcloud builds submit "$context" --project "$PROJECT_ID" --region "$REGION" \
-    --config "$here/cloudbuild.yaml" --substitutions "_IMAGE=$image,_DOCKERFILE=$dockerfile" \
-    --service-account "projects/$PROJECT_ID/serviceAccounts/$BUILD_SA" \
-    --gcs-source-staging-dir "$BUILD_BUCKET/source" >&2
+  if [ "${IMAGE_BUILDER:-cloudbuild}" = docker ]; then
+    gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet >&2
+    docker buildx build --platform linux/amd64 --tag "$image" --file "$context/$dockerfile" --push "$context" >&2
+  else
+    gcloud builds submit "$context" --project "$PROJECT_ID" --region "$REGION" \
+      --config "$here/cloudbuild.yaml" --substitutions "_IMAGE=$image,_DOCKERFILE=$dockerfile" \
+      --service-account "projects/$PROJECT_ID/serviceAccounts/$BUILD_SA" \
+      --gcs-source-staging-dir "$BUILD_BUCKET/source" >&2
+  fi
 fi
 echo "$image"
