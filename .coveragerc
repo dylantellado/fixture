@@ -10,7 +10,7 @@ omit =
     .venv/*
 
 [report]
-# MS4 requires at least 50% on API and backend code; every service is well above it today.
-fail_under = 50
+# MS5 requires at least 70% on API and backend code; every project is above it (docs/testing.md).
+fail_under = 70
 show_missing = false
 skip_empty = true
