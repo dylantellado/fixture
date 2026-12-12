@@ -22,6 +22,7 @@ def test_a_grounded_answer_after_one_tool(make_deps):
     assert response.tools_used == ["find_free_times"]
     assert [s.kind for s in response.sources] == ["free_time"] * 3
     assert fields["rounds"] == 1 and fields["gemini_calls"] == 2 and fields["fallback"] is False
+    assert response.gemini_calls == fields["gemini_calls"]
     assert fields["input_tokens"] == 200
     # The second call saw the tool result.
     second = deps.gemini.calls[1]["history"]
@@ -142,6 +143,7 @@ def test_an_empty_answer_is_not_grounded(make_deps):
     deps = make_deps(Turn(), Turn())
     response, fields = run(account_request(), deps)
     assert not response.grounded and fields["gemini_calls"] == 2
+    assert response.gemini_calls == 2  # the retry counts too (the demo budget is charged for both)
     assert response.reply.startswith("I can only answer with facts from your emails")
 
 

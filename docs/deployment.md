@@ -83,6 +83,22 @@ Google sign-in on the deployed app works only for the OAuth consent screen's **t
 page) and ask about one of the fake mailboxes. No sign-in, nothing stored. It goes frontend → chat
 → api → ChromaDB (the index the `rag-index` Job built) and Gemini, all inside the cluster.
 
+Because anyone with the link can use it, the demo is **rate limited** by the web app
+(`src/frontend/demo_limits.py`): 10 questions a minute and 100 a day per visitor (IP address), and
+2,000 Gemini calls a day for all visitors together; over a limit the chat page says so and when to
+try again. The limits are in the ConfigMap (`DEMO_CHAT_PER_MINUTE`, `DEMO_CHAT_PER_DAY`,
+`DEMO_GEMINI_CALLS_PER_DAY`). At an event where many visitors share one Wi-Fi address, raise the
+per-visitor ones:
+
+```sh
+kubectl -n fixture patch configmap fixture-config --type merge \
+  -p '{"data": {"DEMO_CHAT_PER_MINUTE": "60", "DEMO_CHAT_PER_DAY": "1000"}}'
+kubectl -n fixture rollout restart deployment/frontend   # the web app reads them at startup
+```
+
+(The next `deploy/deploy.sh` puts the ConfigMap's committed values back.) Today's demo usage, counts
+only: `kubectl -n fixture exec deploy/frontend -- python -c "import sqlite3; print(sqlite3.connect('/data/fixture.db').execute('SELECT * FROM demo_usage ORDER BY day DESC LIMIT 3').fetchall())"`.
+
 ## Scaling
 
 Every service but two is stateless and scales by changing its replica count. The **frontend** and

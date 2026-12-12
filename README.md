@@ -157,6 +157,14 @@ curl -s -X POST http://localhost:8501/api/chat -H 'Content-Type: application/jso
 # {"reply": "...", "sources": [{...}], "tools_used": ["search_emails"], "grounded": true}
 ```
 
+The demo is rate limited, because anyone can use it: 10 questions a minute and 100 a day per visitor
+(IP address), and 2,000 Gemini calls a day for all visitors together. Over a limit, `/api/chat` answers
+`429` with a `Retry-After` header and a message the chat page shows, e.g. `{"error": "You're asking
+faster than the demo allows (10 questions a minute). Wait a moment, then try again.", "code":
+"rate_minute"}` (other codes: `rate_day`, `demo_budget`). The limits are settings
+(`DEMO_CHAT_PER_MINUTE`, `DEMO_CHAT_PER_DAY`, `DEMO_GEMINI_CALLS_PER_DAY`; on GKE in the ConfigMap);
+signed-in chat isn't limited.
+
 The **About** page (`/about`) shows how the pipeline works and the live status of the api and its
 database.
 
@@ -224,8 +232,10 @@ Every request and response shape: the [Data contract](#data-contract).
 - **The web app and ChromaDB don't scale out.** Each keeps its data on a single-node disk (SQLite,
   the vector index), so they run one replica each; the other five services scale.
 - **Cost.** The cluster costs about $3 a day while it runs, plus Gemini calls (about $0.003 per
-  classified email, about a cent per chat answer). The demo chat is public and has no rate limit,
-  so anyone with the link can spend Gemini calls. Tear the cluster down after the course
+  classified email, about a cent per chat answer). The demo chat is public, so it is rate limited
+  (10 questions a minute and 100 a day per IP address, 2,000 Gemini calls a day in all; see
+  [Usage](#demo-mode-no-sign-in)). Visitors who share one address, such as a venue's Wi-Fi, share
+  the per-address limits; raise them in the ConfigMap for an event. Tear the cluster down after the course
   (`deploy/teardown.sh --yes`).
 - **Fixture never sends email or invites anyone**, by design: you send the drafts yourself, and
   approved events are added without guests.
@@ -782,10 +792,13 @@ nothing; the web app gathers the signed-in user's data and sends it with each re
     "sources": [{"kind": "email", "id": "abc123", "thread_id": "t1", "title": "Northbridge interview",
                  "detail": "From: recruiter@northbridge.example · Nov 10"}],
     "tools_used": ["search_emails"],
-    "grounded": true
+    "grounded": true,
+    "gemini_calls": 2
   }
   ```
 
+  - `gemini_calls`: how many Gemini calls the answer made, the grounding retry included (added in MS5;
+    the web app counts them against the public demo's daily budget and never shows them).
   - `sources`: what the reply relied on, from the tool results (never invented by the model), at most 10.
     `kind` is `email`, `event`, `free_time` or `thread`. `id` and `thread_id` are present for emails and
     threads (`null` otherwise); the web app turns a thread id into a Gmail link in account mode.

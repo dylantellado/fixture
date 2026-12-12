@@ -185,7 +185,7 @@ def run(request: ChatRequest, deps: Deps) -> tuple[ChatResponse, dict]:
     # The grounding check ran on the model's own text; removing Markdown can't add a date or time.
     reply = plain_text(turn.text) if grounded else fallback_reply(current, request)
     response = ChatResponse(reply=reply, sources=current.sources[:MAX_SOURCES], tools_used=current.tools_used,
-                            grounded=grounded)
+                            grounded=grounded, gemini_calls=current.gemini_calls)
     fields = {"mode": request.mode, "messages": len(request.messages), "tools_offered": len(toolbox.names),
               "tools": current.tools_used, "tool_calls": current.tool_calls, "tool_errors": current.tool_errors,
               "rounds": current.rounds, "grounded": grounded, "grounding_retry": retried,

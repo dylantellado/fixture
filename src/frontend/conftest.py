@@ -51,3 +51,13 @@ FAKE_RULES_DEFAULTS = {
 def fake_rules_defaults(monkeypatch):
     monkeypatch.setattr(drafter_client, "rules_defaults", lambda: FAKE_RULES_DEFAULTS)
     return FAKE_RULES_DEFAULTS
+
+
+@pytest.fixture(autouse=True)
+def fresh_demo_limits(monkeypatch, tmp_path):
+    """Each test starts with no demo questions counted (demo_limits.py), so tests can't limit each other."""
+    import demo_limits
+    import main
+    limiter = demo_limits.DemoLimiter(tmp_path / "demo_limits.db", demo_limits.Limits())
+    monkeypatch.setattr(main, "demo_limiter", limiter)
+    return limiter
