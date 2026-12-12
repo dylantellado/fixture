@@ -75,7 +75,7 @@ way CI does. MS5 requires 70% of lines for API and backend code; CI fails any pr
 | api | 76% | | rag | 86% |
 | classifier | 97% | | ingest | 99% (68% before MS5) |
 | drafter | 91% | | preprocess | 92% |
-| tracker | 85% | | generate | 89% |
+| tracker | 85% | | generate | 90% |
 | chat | 91% | | pipeline | 97% |
 | frontend (not required) | 94% | | experiments: classifier_tuning, gemini_baseline | 80%, 75% |
 
