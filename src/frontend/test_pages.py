@@ -66,6 +66,14 @@ def test_sign_in_page_links_to_the_demo_chat():
     assert 'href="/search"' not in response.text
 
 
+def test_sign_in_page_has_a_try_the_demo_button():
+    """Visitors without a test account get a button straight to the demo chat."""
+    response = client.get("/")
+    assert 'class="demo-btn" href="/chat?mode=demo"' in response.text
+    assert "Try the demo" in response.text
+    assert "No Google account needed" in response.text
+
+
 def test_dashboard_and_top_bar_when_signed_in(monkeypatch, api):
     """The signed-in dashboard still renders, and the shared top bar shows the
     account on every page. Google is never called: the user's data is faked."""
