@@ -24,6 +24,13 @@
       Sign in with Google
     </a>
 
+    {# Only approved test accounts can sign in, so visitors try the demo: the chat on fake mailboxes. #}
+    <p class="login-or">or</p>
+    <a class="demo-btn" href="/chat?mode=demo">
+      Try the demo
+      <span>No Google account needed</span>
+    </a>
+
     <ul class="perms">
       <li>Reads your Google Calendar and Gmail</li>
       <li>Optional: puts checked replies in your Gmail drafts for you to review</li>

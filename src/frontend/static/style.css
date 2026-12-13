@@ -77,6 +77,15 @@ a { color: inherit; }
 }
 .google-btn:hover { background: var(--bg); border-color: var(--muted); }
 .google-btn svg { width: 18px; height: 18px; }
+/* "Try the demo": the way in for anyone without a test account (fake mailboxes, no sign-in) */
+.login-or { margin: 14px 0; color: var(--muted); font-size: 13px; text-align: center; }
+.demo-btn {
+  display: flex; flex-direction: column; align-items: center; gap: 2px;
+  padding: 11px 16px; border-radius: 10px; background: var(--accent); color: var(--mark-ink);
+  font-weight: 500; text-decoration: none; transition: opacity 0.15s;
+}
+.demo-btn:hover { opacity: 0.9; }
+.demo-btn span { font-size: 12.5px; font-weight: 400; opacity: 0.85; }
 .perms { list-style: none; margin: 24px 0 0; padding: 20px 0 0; border-top: 1px solid var(--border); }
 .perms li { position: relative; padding-left: 22px; color: var(--muted); font-size: 13.5px; margin-top: 6px; }
 .perms li::before {
