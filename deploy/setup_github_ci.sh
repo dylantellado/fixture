@@ -59,12 +59,14 @@ gcloud storage buckets add-iam-policy-binding "$DVC_BUCKET" --member "serviceAcc
   --condition "expression=resource.name.startsWith('projects/_/buckets/${DVC_BUCKET#gs://}/objects/pipeline-'),title=pipeline-folders-only" >/dev/null
 
 provider_name="projects/$number/locations/global/workloadIdentityPools/$pool/providers/$provider"
+ip="$(gcloud compute addresses describe "$STATIC_IP_NAME" --global --project "$PROJECT_ID" --format 'value(address)')"
 cat <<EOF
 
 Done. In GitHub (Settings -> Secrets and variables -> Actions), or with the gh CLI:
   gh secret set GCP_WORKLOAD_IDENTITY_PROVIDER --body "$provider_name"
   gh secret set GCP_SERVICE_ACCOUNT --body "$CI_SA"
   gh variable set DEPLOY_TO_GKE --body true
+  gh variable set FIXTURE_HOST --body "${ip//./-}.$HOST_SUFFIX"   # the CI account can't look up the IP itself
 
 The deploy job in .github/workflows/ci.yml runs only when DEPLOY_TO_GKE is true, so set it after
 the first manual deploy works, and set it to false before deleting the cluster.

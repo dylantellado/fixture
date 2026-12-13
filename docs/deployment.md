@@ -162,6 +162,7 @@ prints these to set in GitHub (**Settings → Secrets and variables → Actions*
 | `GCP_WORKLOAD_IDENTITY_PROVIDER` | secret | `projects/<project number>/locations/global/workloadIdentityPools/github/providers/github-actions` |
 | `GCP_SERVICE_ACCOUNT` | secret | `fixture-github-ci@fixture-ac215-96dhbm.iam.gserviceaccount.com` |
 | `DEPLOY_TO_GKE` | variable | `true` (the deploy job is skipped otherwise; set it to `false` before deleting the cluster) |
+| `FIXTURE_HOST` | variable | the public hostname, e.g. `34-107-217-80.sslip.io` (the CI account can't look up the static IP; a new IP after a teardown means a new value) |
 
 ## Everyday operations
 

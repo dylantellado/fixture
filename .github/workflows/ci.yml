@@ -158,6 +158,9 @@ jobs:
         run: deploy/deploy.sh --tag "${GITHUB_SHA::12}"
         env:
           IMAGE_BUILDER: docker  # build here and push: the CI account may push images, not run Cloud Build
+          # The public hostname (e.g. 34-107-217-80.sslip.io), a repository variable, so deploy.sh
+          # needn't look up the static IP: the CI account has no Compute Engine permissions.
+          FIXTURE_HOST: ${{ vars.FIXTURE_HOST }}
       - name: Did this push change the classifier, its rules or the data pipeline?
         id: changes
         env:
