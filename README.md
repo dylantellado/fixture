@@ -4,8 +4,7 @@ An autonomous scheduling assistant for students who are recruiting or networking
 
 Seven Python services (FastAPI), run with Docker Compose on a laptop and on Kubernetes (GKE) in the cloud.
 
-**Live app:** `https://<static IP with dashes>.sslip.io`, filled in here after the first deploy
-([how](docs/deployment.md)); QR code in [`docs/ms5/qr.png`](docs/ms5/qr.png). No Google account
+**Live app:** https://34-107-217-80.sslip.io (GKE; [how it's deployed](docs/deployment.md)); QR code in [`docs/ms5/qr.png`](docs/ms5/qr.png). No Google account
 needed to try it: open **Chat** and ask about a demo mailbox ([Usage](#usage)).
 
 ## MS5: Kubernetes, CI/CD and the ML workflow

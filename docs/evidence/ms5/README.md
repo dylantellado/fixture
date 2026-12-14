@@ -8,7 +8,7 @@ here and tick the list.
 
 | | File | What it shows | How to make it |
 |---|---|---|---|
-| ☐ | `smoke_test.log` | The public app over HTTPS: `/health`, the About page with the api and database up, the chat page and one demo-mode answer, and the http→https redirect | `deploy/smoke_test.sh https://<host>` |
+| ☑ | `smoke_test.log` | The public app over HTTPS: `/health`, the About page with the api and database up, the chat page and one demo-mode answer, and the http→https redirect | `deploy/smoke_test.sh https://<host>` |
 | ☐ | `scaling_demo.log` | Manual scaling up and down (`kubectl scale` tracker and drafter to 3 and back to 1, pods before, during and after) and the autoscalers on api and chat | `deploy/scaling_demo.sh` |
 | ☐ | `gke_workloads.png` | GKE → Workloads, namespace `fixture`: the seven Deployments green and the `rag-index` Job completed | Cloud console screenshot |
 | ☐ | `ingress_certificate.png` | Network services → Load balancing (or `kubectl -n fixture describe managedcertificate fixture-cert`): the certificate `Active` for the sslip.io host | Cloud console screenshot or terminal |
@@ -16,7 +16,7 @@ here and tick the list.
 | ☐ | `github_actions_deploy.png` | A push to `main` with all five jobs green (`lint`, `unit-tests`, `system-test`, `manifests`, `deploy`) | GitHub → Actions screenshot |
 | ☐ | `vertex_pipeline_gate.png` | The Vertex AI pipeline run: `assemble` → `ingest` → `preprocess` → `evaluate` → `validate` → `deploy-classifier`, all green | Vertex AI → Pipelines screenshot |
 | ☐ | `validation.json` | The gate's own record for that run: every metric, its threshold and PASS or FAIL | `gcloud storage cp gs://<bucket>/<run_dir>/eval/validation.json docs/evidence/ms5/` (the run's folder is in its log; see [`ml_workflow.md`](../../ml_workflow.md#where-to-see-a-run)) |
-| ☐ | `qr.png` | (Lives in [`docs/ms5/`](../../ms5/), not here.) The QR code for the live URL on the poster | `uv run deploy/make_qr.py https://<host>` |
+| ☑ | `qr.png` | (Lives in [`docs/ms5/`](../../ms5/), not here.) The QR code for the live URL on the poster | `uv run deploy/make_qr.py https://<host>` |
 
 Optional, if there's time: a run where the gate **blocks** a classifier. Use
 `src/pipeline/run_pipeline.sh --direct --no-deploy --harness harnesses/simple_v1.yaml --notes "gate
