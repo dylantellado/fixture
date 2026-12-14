@@ -1,0 +1,12 @@
+# Smoke test of https://34-107-217-80.sslip.io, 2026-12-13T19:48:52Z
+PASS web app health (HTTP 200)
+     {"status":"ok"}
+PASS about page: api and ChromaDB reachable (HTTP 200)
+     <!doctype html> <html lang="en"> <head>   <meta charset="utf-8">   <meta name="viewport" content="width=device-width, initial-scale=1">   <title>How it works · Fixture</title>   <link rel="preconnect" href="https://fonts.googleapis.com">   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap
+PASS chat page lists the demo mailboxes (no sign-in) (HTTP 200)
+     <!doctype html> <html lang="en"> <head>   <meta charset="utf-8">   <meta name="viewport" content="width=device-width, initial-scale=1">   <title>Chat · Fixture</title>   <link rel="preconnect" href="https://fonts.googleapis.com">   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="s
+PASS sign-in page (HTTP 200)
+     <!doctype html> <html lang="en"> <head>   <meta charset="utf-8">   <meta name="viewport" content="width=device-width, initial-scale=1">   <title>Sign in · Fixture</title>   <link rel="preconnect" href="https://fonts.googleapis.com">   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel
+PASS demo chat answers a question (calls Gemini once) (HTTP 200)
+     {"reply":"Based on your emails, the following people have asked to reschedule meetings:\n\n• Tess Navarro needed to move your Larkmoor first-round interview to Thursday, October 8 at 11:00 am ET.\n• Ben Okoro moved the board meeting from Wednesday (Oct 14) to Tuesday (Oct 13).\n• Rohan Mehta asked to move a follow-up call to Mon 28 Sep at 8:30 am ET.","sources":[{"kind":"email","title":"Chan
+PASS http redirects to https (HTTP 301)
