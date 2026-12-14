@@ -1,0 +1,32 @@
+# The managed certificate and the Ingress, 2026-12-14T04:45:22Z
+$ kubectl -n fixture get managedcertificate fixture-cert
+NAME           AGE   STATUS
+fixture-cert   29h   Active
+
+$ kubectl -n fixture describe managedcertificate fixture-cert
+Name:         fixture-cert
+Namespace:    fixture
+Labels:       <none>
+Annotations:  <none>
+API Version:  networking.gke.io/v1
+Kind:         ManagedCertificate
+Metadata:
+  UID:                 2fdf489f-1967-4e42-8c61-94ae64f0c0fb
+Spec:
+  Domains:
+    34-107-217-80.sslip.io
+Status:
+  Certificate Name:    mcrt-931772ed-a938-46cf-a7f2-fa2643ecb5d7
+  Certificate Status:  Active
+  Domain Status:
+    Domain:     34-107-217-80.sslip.io
+    Status:     Active
+  Expire Time:  2027-03-12T15:21:09.000-08:00
+Events:         <none>
+
+$ kubectl -n fixture get ingress fixture
+NAME      CLASS    HOSTS   ADDRESS         PORTS   AGE
+fixture   <none>   *       34.107.217.80   80      29h
+
+$ curl -s -o /dev/null -w '...' https://34-107-217-80.sslip.io/health
+HTTP 2 200, TLS verified (0 = OK)
