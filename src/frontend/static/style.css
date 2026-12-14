@@ -329,6 +329,12 @@ code { font: 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; }
 /* How it works */
 .section { margin-top: 24px; padding: 20px 22px; }
 .section h2 { font-size: 16px; margin-bottom: 14px; }
+/* Privacy page: readable paragraphs and lists */
+.prose h2 { margin-top: 22px; }
+.prose h2:first-child { margin-top: 0; }
+.prose p, .prose li { line-height: 1.55; }
+.prose ul { padding-left: 20px; }
+.prose a { color: var(--accent); }
 .page .grid { margin-top: 0; }
 .page .grid .section { margin-top: 20px; }
 .steps { list-style: none; margin: 0 0 14px; padding: 0; display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; }

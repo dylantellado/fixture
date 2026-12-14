@@ -66,6 +66,15 @@ def test_sign_in_page_links_to_the_demo_chat():
     assert 'href="/search"' not in response.text
 
 
+def test_privacy_page_needs_no_sign_in_and_is_linked():
+    """Google's consent screen links to /privacy, so it must load signed out."""
+    response = client.get("/privacy")
+    assert response.status_code == 200
+    assert "never sends email" in response.text
+    assert "Limited Use" in response.text
+    assert 'href="/privacy"' in client.get("/").text
+
+
 def test_sign_in_page_has_a_try_the_demo_button():
     """Visitors without a test account get a button straight to the demo chat."""
     response = client.get("/")

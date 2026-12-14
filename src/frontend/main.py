@@ -415,6 +415,12 @@ def about_page(request: Request):
     return templates.TemplateResponse(request, "about.html", {**nav_context(request, "about"), "status": status})
 
 
+@app.get("/privacy")
+def privacy_page(request: Request):
+    """The privacy policy Google's consent screen links to. No sign-in, reads nothing."""
+    return templates.TemplateResponse(request, "privacy.html", nav_context(request, "privacy"))
+
+
 # Gmail ids are hex today; allow the URL-safe characters Google could use, nothing else.
 GMAIL_ID = r"^[A-Za-z0-9_-]{1,64}$"
 
