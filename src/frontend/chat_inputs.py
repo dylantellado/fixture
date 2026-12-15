@@ -17,7 +17,8 @@ and track_inputs.py do for the drafter and the tracker:
 
 Calendar and Gmail are read at the same time, and what was read is kept in memory for
 ACCOUNT_CACHE_SECONDS, so a follow-up question doesn't wait for Google again (never on disk;
-forget() drops it, and signing out calls it). Nothing here is stored, and nothing is written
+removed from memory when it expires; forget() drops it, and signing out and Delete my data call
+it). Nothing here is stored, and nothing is written
 to Google. Logs (in main.py) hold counts, statuses and timing only: never message text, email text,
 subjects, names, addresses or event titles.
 """
@@ -156,16 +157,39 @@ def account_payload(creds, cache: ClassificationCache, tracking: TrackingStore, 
 
 _recent: dict[str, tuple[float, str, tuple]] = {}  # account -> (expires at, rules key, (calendar, emails, threads))
 _recent_lock = threading.Lock()
+# Goes up on every forget(). A read that started before a forget() (say, a question asked just
+# before signing out) sees the change and doesn't put the account's data back.
+_forget_count = 0
+
+
+def _drop_expired(now: float) -> None:
+    """Remove every copy that is too old, so expired calendars and inboxes leave memory. Call
+    with _recent_lock held."""
+    for email in [email for email, (expires, _, _) in _recent.items() if expires <= now]:
+        del _recent[email]
+
+
+def _expire(user_email: str, expires: float) -> None:
+    """Timer callback: drop this user's copy when it expires, unless a newer one replaced it."""
+    with _recent_lock:
+        entry = _recent.get(user_email)
+        if entry and entry[0] == expires:
+            del _recent[user_email]
 
 
 def account_context(creds, cache: ClassificationCache, tracking: TrackingStore, user_email: str,
                     user_rules: dict | None) -> tuple[dict, list[dict], list[dict]]:
     """(calendar, emails, threads) for one user: reused for ACCOUNT_CACHE_SECONDS if their rules
-    didn't change, else read again, Calendar and Gmail at the same time."""
+    didn't change, else read again, Calendar and Gmail at the same time.
+
+    A copy leaves memory when it expires (a timer, plus a sweep on every call), and a read that
+    overlaps a forget() for any account is returned but not kept."""
     rules_key = json.dumps(user_rules or {}, sort_keys=True)
     with _recent_lock:
+        _drop_expired(time.monotonic())
         hit = _recent.get(user_email)
-    if hit and hit[0] > time.monotonic() and hit[1] == rules_key:
+        forgets_before = _forget_count
+    if hit and hit[1] == rules_key:
         return hit[2]
     with ThreadPoolExecutor(max_workers=2) as pool:
         calendar_job = pool.submit(google_data.fetch_calendar_context, creds, draft_inputs.busy_days(user_rules))
@@ -175,14 +199,22 @@ def account_context(creds, cache: ClassificationCache, tracking: TrackingStore, 
     threads = tracked_threads(creds, tracking, user_email, {e["id"]: e for e in raw_emails})
     context = (calendar, emails, threads)
     with _recent_lock:
-        _recent[user_email] = (time.monotonic() + ACCOUNT_CACHE_SECONDS, rules_key, context)
+        if _forget_count == forgets_before:  # nobody signed out or deleted their data meanwhile
+            expires = time.monotonic() + ACCOUNT_CACHE_SECONDS
+            _recent[user_email] = (expires, rules_key, context)
+            timer = threading.Timer(max(ACCOUNT_CACHE_SECONDS, 0), _expire, (user_email, expires))
+            timer.daemon = True  # never keeps the server from stopping
+            timer.start()
     return context
 
 
 def forget(user_email: str) -> None:
-    """Drop what account_context() kept for this user (signing out)."""
+    """Drop what account_context() kept for this user (signing out, Delete my data), and keep
+    reads already under way from storing it again."""
+    global _forget_count
     with _recent_lock:
         _recent.pop(user_email, None)
+        _forget_count += 1
 
 
 # --- The answer, for the browser ------------------------------------------------------------

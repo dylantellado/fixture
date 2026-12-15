@@ -8,6 +8,7 @@ fictional mailboxes is gone).
 import json
 import os
 import re
+import time
 from base64 import b64encode
 from types import SimpleNamespace
 
@@ -398,4 +399,43 @@ def test_changed_rules_or_signing_out_drop_the_copy(monkeypatch, fake_google, ch
     assert "calendar" in [c[0] for c in fake_google]  # new rules: read again
     assert USER in chat_inputs._recent
     client.get("/auth/logout", follow_redirects=False)
+    assert USER not in chat_inputs._recent
+
+
+def test_an_expired_copy_leaves_memory(monkeypatch, fake_google, chat_service):
+    """Expiring doesn't only stop reuse: the calendar and inbox are removed from memory, by a timer
+    with no further questions, and by the sweep on the next question for any account."""
+    monkeypatch.setattr(chat_inputs, "ACCOUNT_CACHE_SECONDS", 0.05)
+    client = browser(monkeypatch, signed_in=True)
+    client.post("/api/chat", json={"mode": "account", "messages": [user_message()]})
+    deadline = time.monotonic() + 2
+    while USER in chat_inputs._recent and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert USER not in chat_inputs._recent  # the timer removed it
+
+    # The sweep: an expired copy of someone else's account goes on the next call.
+    with chat_inputs._recent_lock:
+        chat_inputs._recent["other@example.com"] = (time.monotonic() - 1, "{}", ({}, [], []))
+    chat_inputs._expire(USER, 0.0)  # a stale timer for an entry that's gone changes nothing
+    client.post("/api/chat", json={"mode": "account", "messages": [user_message()]})
+    assert "other@example.com" not in chat_inputs._recent
+
+
+@pytest.mark.parametrize("leave", ["logout", "delete"])
+def test_a_read_under_way_does_not_put_data_back_after_signing_out(monkeypatch, fake_google, chat_service, leave):
+    """A question asked just before signing out (or Delete my data) finishes its Google reads after
+    forget() ran: the answer goes back, but the calendar and inbox are not kept."""
+    client = browser(monkeypatch, signed_in=True)
+    read_calendar = google_data.fetch_calendar_context
+
+    def slow_calendar(creds, days):
+        # The user signs out (or deletes their data) while this read is still going.
+        if leave == "logout":
+            main.chat_inputs.forget(USER)  # what /auth/logout calls
+        else:
+            monkeypatch.setattr(google_data, "revoke_access", lambda creds: True)
+            client.post("/settings/delete-account", data={"confirm": "delete"}, follow_redirects=False)
+        return read_calendar(creds, days)
+    monkeypatch.setattr(google_data, "fetch_calendar_context", slow_calendar)
+    assert client.post("/api/chat", json={"mode": "account", "messages": [user_message()]}).status_code == 200
     assert USER not in chat_inputs._recent

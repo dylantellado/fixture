@@ -85,6 +85,8 @@ def no_replies_yet(monkeypatch):
 def no_cached_chat_context():
     """The chat keeps a user's calendar and inbox for 2 minutes (chat_inputs.account_context); each test starts without."""
     import chat_inputs
-    chat_inputs._recent.clear()
+    with chat_inputs._recent_lock:
+        chat_inputs._recent.clear()
     yield
-    chat_inputs._recent.clear()
+    with chat_inputs._recent_lock:
+        chat_inputs._recent.clear()
