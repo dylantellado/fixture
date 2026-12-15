@@ -583,6 +583,9 @@ a.btn-draft { display: inline-block; text-decoration: none; }  /* "Draft reply i
 .checked-inline { padding: 0 6px; font-size: 12.5px; }
 .unchecked { color: var(--muted); font-style: italic; }
 
+.sources-toggle { margin-top: 4px; font-size: 12.5px; }
+.sources-toggle summary { cursor: pointer; color: var(--muted); width: fit-content; }
+.sources-toggle summary:hover { color: var(--accent); }
 .sources { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
 .source-item { display: flex; align-items: baseline; gap: 8px; padding: 7px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); font-size: 13px; }
 .source-kind { flex: none; padding: 1px 7px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 11.5px; font-weight: 500; }

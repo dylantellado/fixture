@@ -382,6 +382,7 @@ def test_account_mode_google_error(monkeypatch, chat_service, no_google_writes):
 
 @pytest.mark.parametrize("error, code, status", [
     (chat_client.ChatUnavailable("ConnectError"), "chat_down", 503),
+    (chat_client.ChatBusy("rate limited"), "chat_busy", 503),
     (chat_client.ChatError(422), "chat_error", 502),
 ])
 def test_chat_service_errors_are_friendly(monkeypatch, api, error, code, status):
@@ -475,6 +476,7 @@ def test_client_posts_to_the_chat_service(monkeypatch):
 @pytest.mark.parametrize("response, error, raised", [
     (None, httpx.ConnectError("refused"), chat_client.ChatUnavailable),
     (httpx.Response(503, json={"detail": "Gemini down"}), None, chat_client.ChatUnavailable),
+    (httpx.Response(503, json={"detail": "busy"}, headers={"Retry-After": "10"}), None, chat_client.ChatBusy),
     (httpx.Response(200, text="not json"), None, chat_client.ChatUnavailable),
     (httpx.Response(422, json={"detail": []}), None, chat_client.ChatError),
 ])

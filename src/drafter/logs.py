@@ -34,6 +34,7 @@ ALLOWED_FIELDS = {
     "thread_length", "busy_count", "event_count", "past_messages", "context_used", "context_method",
     "meeting_minutes", "meeting_minutes_source",
     "allowed_slots",     # candidate slots offered to the model
+    "meal",              # breakfast, brunch, lunch or dinner when the email is a meal invitation (meals.py)
     "free_windows",
     "offered_count", "accepted", "confirmed",
     "checks_passed", "checks_failed", "failed_checks",  # failed_checks: names only

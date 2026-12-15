@@ -21,6 +21,10 @@ class ChatUnavailable(Exception):
     """The chat service couldn't be reached, or it (or Gemini, or the api behind it) is down (5xx)."""
 
 
+class ChatBusy(ChatUnavailable):
+    """Gemini is rate limited for now (the chat service sent 503 with Retry-After): try again shortly."""
+
+
 class ChatError(Exception):
     """The chat service refused the request (e.g. 422: it didn't match the contract)."""
 
@@ -32,12 +36,14 @@ class ChatError(Exception):
 def chat(payload: dict) -> dict:
     """POST /chat. Returns {"reply", "sources", "tools_used", "grounded"}.
 
-    Raises ChatUnavailable (can't connect, timed out, 5xx, not JSON) or ChatError (other errors).
+    Raises ChatBusy (Gemini rate limited; a kind of ChatUnavailable), ChatUnavailable (can't connect, timed out, 5xx, not JSON) or ChatError (other errors).
     """
     try:
         response = httpx.post(f"{CHAT_URL}/chat", json=payload, timeout=CHAT_TIMEOUT)
     except httpx.HTTPError as e:
         raise ChatUnavailable(type(e).__name__) from e
+    if response.status_code == 503 and response.headers.get("retry-after"):
+        raise ChatBusy("chat model is rate limited")
     if response.status_code >= 500:
         raise ChatUnavailable(f"chat service returned {response.status_code}")
     if response.status_code != 200:

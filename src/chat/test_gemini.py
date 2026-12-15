@@ -6,7 +6,7 @@ import pytest
 from google.genai import errors, types
 
 import gemini
-from gemini import GeminiClient, GeminiError, ToolCall, to_contents, to_turn
+from gemini import MAX_ATTEMPTS, RETRY_WAITS, GeminiClient, GeminiError, ToolCall, to_contents, to_turn
 from tools import DECLARATIONS
 
 
@@ -84,20 +84,25 @@ def test_chat_returns_a_turn():
     assert turn.text == "ok"
 
 
-def test_a_transient_error_is_retried_once():
-    client = client_with(api_error(503), response([types.Part(text="ok")]))
+def test_a_transient_error_is_retried_with_growing_waits():
+    client = client_with(api_error(429), api_error(503), response([types.Part(text="ok")]))
+    waits = []
+    client.sleep = waits.append
     assert client.chat("s", [{"role": "user", "text": "hi"}], []).text == "ok"
-    client = client_with(httpx.ConnectError("x"), httpx.ConnectError("x"))
+    assert waits == [2, 4]
+    failing = [httpx.ConnectError("x")] * MAX_ATTEMPTS
+    client = client_with(*failing)
     with pytest.raises(GeminiError) as raised:
         client.chat("s", [{"role": "user", "text": "hi"}], [])
     assert raised.value.kind == "unreachable"
+    assert client._client.models.calls == MAX_ATTEMPTS == len(RETRY_WAITS) + 1
 
 
 @pytest.mark.parametrize("error, kind", [(api_error(429), "rate_limited"), (api_error(400), "api_error"),
                                          (ValueError("x"), "unreachable")])
 def test_error_kinds(error, kind):
     with pytest.raises(GeminiError) as raised:
-        client_with(error, error).chat("s", [{"role": "user", "text": "hi"}], [])
+        client_with(*[error] * MAX_ATTEMPTS).chat("s", [{"role": "user", "text": "hi"}], [])
     assert raised.value.kind == kind
 
 

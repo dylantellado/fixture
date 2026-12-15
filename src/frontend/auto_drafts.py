@@ -429,9 +429,13 @@ class Watcher:
         if self._thread:
             self._thread.join(timeout=5)
 
-    def check_now(self, email: str) -> None:
-        """Run one user's check right away, in the background (the dashboard's "Check now")."""
-        threading.Thread(target=self._check_one, args=(email,), name="auto-drafts-now", daemon=True).start()
+    def check_now(self, email: str, wait: float = 0) -> bool:
+        """Run one user's check right away (the dashboard's "Check now") on its own thread, and wait up
+        to `wait` seconds for it. Returns True if it finished in time; if not, it keeps running."""
+        job = threading.Thread(target=self._check_one, args=(email,), name="auto-drafts-now", daemon=True)
+        job.start()
+        job.join(timeout=wait)
+        return not job.is_alive()
 
     def _check_one(self, email: str) -> None:
         for job, name in ((check_user, "auto-draft"), (track_user, "tracking")):

@@ -275,9 +275,13 @@ def home(request: Request):
     )
 
 
+# How long "Check now" waits for the check before showing the dashboard (it keeps running after).
+CHECK_NOW_WAIT_SECONDS = 25
+
 # Short codes passed as ?notice=... after a dashboard or settings action.
 NOTICES = {
-    "checking": "Checking your inbox now. Reload in a minute to see what Fixture did.",
+    "checked": "Checked your inbox just now.",
+    "checking": "Still checking your inbox: this page shows the results so far. Reload in a moment for the rest.",
     "dismissed": "Dismissed.",
     "auto_on": "Auto-drafting is on: Fixture will draft replies to new email from now on.",
     "auto_off": "Auto-drafting is paused. Nothing new will be drafted in Gmail.",
@@ -335,6 +339,22 @@ def auto_draft_summary(creds, email: str, inbox_items: list[dict]) -> dict:
     drafted = {r["message_id"]: gmail_link(email, r["thread_id"]) for r in activity.with_status(email, ("drafted",))}
     for item in inbox_items:
         item["gmail_draft_url"] = drafted.get(item["id"])
+
+    # An email you already answered no longer needs a response: check its thread for a later message
+    # you sent (the labels judge each email alone, and the background check only runs every few minutes).
+    waiting = [m for m in inbox_items if m.get("needs_response")]
+    waiting += [{"id": r["message_id"], "thread_id": r["thread_id"]} for r in attention]
+    try:
+        replied = google_data.replied_to(creds, waiting)
+    except HttpError:
+        replied = set()
+    for item in inbox_items:
+        if item["id"] in replied:
+            item["replied"], item["needs_response"] = True, False
+    for row in attention:
+        if row["message_id"] in replied:
+            activity.finish(email, row["message_id"], "resolved", "you_replied", "You replied in this thread.")
+    attention = [r for r in attention if r["message_id"] not in replied]
     counts = activity.counts_since(email, datetime.now(timezone.utc) - timedelta(days=1))
     return {
         "can_draft": auto_drafts.can_draft(creds),
@@ -678,11 +698,13 @@ def set_auto_draft(request: Request, enabled: str = Form(...), back: str = Form(
 
 @app.post("/auto-drafts/check-now")
 def check_now(request: Request):
-    """Run this user's auto-draft check right away (instead of waiting for the next one)."""
+    """Run this user's auto-draft check right away (instead of waiting for the next one), and wait for it
+    (up to CHECK_NOW_WAIT_SECONDS) so the page that comes back already shows what it did."""
     email = request.session.get("email")
+    finished = True
     if email and current_credentials(request) and AUTO_DRAFT_ON:
-        watcher.check_now(email)
-    return RedirectResponse("/?notice=checking", status_code=303)
+        finished = watcher.check_now(email, wait=CHECK_NOW_WAIT_SECONDS)
+    return RedirectResponse(f"/?notice={'checked' if finished else 'checking'}", status_code=303)
 
 
 @app.post("/auto-drafts/{message_id}/dismiss")
@@ -762,7 +784,8 @@ def tracking_approve(request: Request, body: ApproveEvent):
 # Friendly messages for the chat page (static/chat.js). Never a stack trace.
 CHAT_ERRORS = {
     "signed_out": "Your Google sign-in expired. Reload the page and sign in again, or switch to a demo mailbox.",
-    "chat_down": "The chat service isn't reachable right now. Check that it's running (port 8005), then try again.",
+    "chat_down": "Fixture's chat isn't answering right now. Try again in a minute.",
+    "chat_busy": "Fixture is busy right now (too many questions at once). Wait a few seconds and ask again.",
     "chat_error": "The chat service couldn't answer that. Try asking another way.",
     "api_down": "The demo mailboxes aren't available: the Fixture API or its database can't be reached. "
                 "Check that the api and chromadb services are running, then try again.",
@@ -876,6 +899,9 @@ def chat(request: Request, body: ChatRequest):
     answer = None
     try:
         answer = chat_client.chat(payload)
+    except chat_client.ChatBusy:
+        log.warning("chat failed mode=%s chat=rate_limited", body.mode)
+        return chat_error("chat_busy", 503)
     except chat_client.ChatUnavailable as e:
         log.warning("chat failed mode=%s chat=%s", body.mode, e)
         return chat_error("chat_down", 503)

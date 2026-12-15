@@ -229,10 +229,32 @@ def test_dashboard_without_the_permission_offers_to_allow_it(dashboard, monkeypa
 
 
 def test_check_now_is_off_when_the_app_has_auto_drafting_off(dashboard, monkeypatch):
-    monkeypatch.setattr(main.watcher, "check_now", lambda email: pytest.fail("AUTO_DRAFT=off in tests"))
+    monkeypatch.setattr(main.watcher, "check_now", lambda email, wait=0: pytest.fail("AUTO_DRAFT=off in tests"))
     response = dashboard.post("/auto-drafts/check-now", follow_redirects=False)
-    assert response.headers["location"] == "/?notice=checking"
+    assert response.headers["location"] == "/?notice=checked"
     assert "Off for this app" in dashboard.get("/").text
+
+
+@pytest.mark.parametrize("finished, notice", [(True, "checked"), (False, "checking")])
+def test_check_now_waits_for_the_check(dashboard, monkeypatch, finished, notice):
+    waited = []
+    monkeypatch.setattr(main, "AUTO_DRAFT_ON", True)
+    monkeypatch.setattr(main.watcher, "check_now", lambda email, wait=0: waited.append(wait) or finished)
+    response = dashboard.post("/auto-drafts/check-now", follow_redirects=False)
+    assert waited == [main.CHECK_NOW_WAIT_SECONDS]
+    assert response.headers["location"] == f"/?notice={notice}"
+
+
+def test_the_watchers_check_now_reports_whether_it_finished(monkeypatch):
+    import threading
+
+    import auto_drafts
+    release = threading.Event()
+    watcher = auto_drafts.Watcher(stores=None)
+    monkeypatch.setattr(watcher, "_check_one", lambda email: release.wait(2))
+    assert watcher.check_now("a@example.com", wait=0.05) is False  # still running
+    release.set()
+    assert watcher.check_now("a@example.com", wait=2) is True
 
 
 # --- Sign-in: the Gmail draft permission is optional and recorded -------------------------------
