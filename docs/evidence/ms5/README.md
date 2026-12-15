@@ -1,18 +1,18 @@
 # Milestone 5 evidence
 
 Proof that Fixture runs on GKE, scales, deploys from CI and only ships a classifier that passes the
-gate. **Status (2026-12-11): to capture.** Everything below needs the cluster, so none of it
-exists yet. Capture it after the first deployment (order in
-[`docs/deployment.md`](../../deployment.md#first-deployment-in-order)), then commit the files
-here and tick the list.
+gate. **Status (2026-12-14):** the app is deployed; the files not ticked below are still to
+capture (order in [`docs/deployment.md`](../../deployment.md#first-deployment-in-order)). Commit
+each file here and tick the list. The no-sign-in demo chat was removed after the showcase (Dec 14,
+2026), so the chat evidence is now a signed-in test account, not a demo mailbox.
 
 | | File | What it shows | How to make it |
 |---|---|---|---|
-| ☑ | `smoke_test.log` | The public app over HTTPS: `/health`, the About page with the api and database up, the chat page and one demo-mode answer, and the http→https redirect | `deploy/smoke_test.sh https://<host>` |
+| ☑ | `smoke_test.log` | The public app over HTTPS: `/health`, the sign-in, About and Privacy pages, the chat sending signed-out visitors to sign in, and the http→https redirect. The committed log is from Dec 13, before the demo was removed (it still shows a demo-mode answer); re-run it to match today's app | `deploy/smoke_test.sh https://<host>` |
 | ☐ | `scaling_demo.log` | Manual scaling up and down (`kubectl scale` tracker and drafter to 3 and back to 1, pods before, during and after) and the autoscalers on api and chat | `deploy/scaling_demo.sh` |
 | ☐ | `gke_workloads.png` | GKE → Workloads, namespace `fixture`: the seven Deployments green and the `rag-index` Job completed | Cloud console screenshot |
 | ☐ | `ingress_certificate.png` | Network services → Load balancing (or `kubectl -n fixture describe managedcertificate fixture-cert`): the certificate `Active` for the sslip.io host | Cloud console screenshot or terminal |
-| ☐ | `live_demo_chat.png` | The deployed chat in demo mode: a question about `user_01`, the answer with **✓ Checked** and its sources, the live URL in the address bar | Browser screenshot |
+| ☑ | `live_chat.png` | The deployed chat on the live URL, signed in as our test account (Dec 14): "When am I free for 30 minutes this week?" answered from its calendar, with **✓ Checked** and its 7 sources | Browser screenshot |
 | ☐ | `github_actions_deploy.png` | A push to `main` with all five jobs green (`lint`, `unit-tests`, `system-test`, `manifests`, `deploy`) | GitHub → Actions screenshot |
 | ☐ | `vertex_pipeline_gate.png` | The Vertex AI pipeline run: `assemble` → `ingest` → `preprocess` → `evaluate` → `validate` → `deploy-classifier`, all green | Vertex AI → Pipelines screenshot |
 | ☐ | `validation.json` | The gate's own record for that run: every metric, its threshold and PASS or FAIL | `gcloud storage cp gs://<bucket>/<run_dir>/eval/validation.json docs/evidence/ms5/` (the run's folder is in its log; see [`ml_workflow.md`](../../ml_workflow.md#where-to-see-a-run)) |
@@ -25,5 +25,5 @@ passes) and screenshot the red `validate` step as `vertex_pipeline_gate_blocked.
 scored `simple_v1` on the held-out users' labels, so it may pass. If it does, the evidence still
 shows that false alarms aren't gated (see [`ml_workflow.md`](../../ml_workflow.md#metrics-and-thresholds)).
 
-Before committing a screenshot, check it for anything private: no real inbox rows, calendars or
-email addresses other than the demo mailboxes.
+Before committing a screenshot, check it for anything private: only the test account's own
+emails and calendar, never anyone's real inbox.

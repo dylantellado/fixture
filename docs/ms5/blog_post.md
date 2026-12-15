@@ -76,6 +76,7 @@ off too: on the held-out students, a plain prompt flagged 8 emails as needing a 
 didn't, and our rules-based prompt flagged one.
 
 Fixture is a course project: only listed test users can sign in with Google, and generated emails
-are tidier than real ones. But anyone can try the demo chat without an account, from the QR code on
-our poster. Pick a demo mailbox, ask "Who wants to reschedule?" and watch it cite the emails it
-used.
+are tidier than real ones. At our showcase, visitors tried a demo chat over fictional mailboxes;
+since then the app only works on your own account. Sign in, ask "When am I free on Thursday
+afternoon?" and every date and time in the answer is checked against your calendar and emails before
+you see it.

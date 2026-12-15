@@ -6,8 +6,8 @@ for clicks and page loads in the demo.
 
 ## Before recording
 
-- The cluster is up and `deploy/smoke_test.sh https://<host>` passes (certificate Active, demo index
-  built). Have the live URL and `docs/ms5/qr.png` ready.
+- The cluster is up and `deploy/smoke_test.sh https://<host>` passes (certificate Active). Have the
+  live URL and `docs/ms5/qr.png` ready.
 - Sign in as a test user who granted **Allow Gmail drafts** and **Allow calendar events**. Use
   an inbox with only your own and your teammate's test emails, and close every other tab. **Never
   show someone else's real email**; blur anything that slips in.
@@ -47,11 +47,11 @@ for clicks and page loads in the demo.
 
 | Time | On screen | Narration |
 |---|---|---|
-| 2:30 | Phone scans the QR code; the live URL opens on the sign-in page. Click **Ask the chat about a demo mailbox**. | "This is the deployed app. Showcase visitors aren't Google test users, so they start in demo mode on fake mailboxes." |
-| 2:45 | Chat, **Demo mailbox** `user_01`. Ask *"When is my Larkmoor superday?"*, then *"Who wants to reschedule?"* | "The chat searches only this mailbox. Every answer lists its sources, and **✓ Checked** means every date and time in it was found in those emails, checked in code." |
-| 3:15 | Back to the signed-in dashboard. Point at the teammate's new email: label `proposed_times`, **Needs response**. | "Now a real test account. Will just emailed me three times for coffee. The classifier labeled it and flagged that it needs a reply." |
+| 2:30 | Phone scans the QR code; the live URL opens on the sign-in page. Sign in as the test user. | "This is the deployed app, on a test account we made for this video." |
+| 2:45 | **Chat**. Ask *"When am I free on Thursday afternoon?"*, then *"Which scheduling threads are waiting on me?"* | "The chat reads only my own calendar and emails. Every answer lists its sources, and **✓ Checked** means every date and time in it was found in those sources, checked in code." |
+| 3:15 | **Dashboard**. Point at the teammate's new email in **Needs you**. | "Will just emailed me three times for coffee. The classifier labeled it and flagged that it needs a reply." |
 | 3:30 | Click **Draft reply in Gmail**. The draft tab works, then Gmail opens with the draft. | "Fixture computed my free times, Gemini wrote the reply, the checker verified each time, and it's in my Gmail drafts. It didn't send anything. I read it and press Send myself." |
-| 3:55 | Dashboard: **Gmail drafts**, **Fixture activity**, **Needs your attention**. | "With drafts allowed, this happens on its own every few minutes. Anything it can't handle safely lands here, with the reason." |
+| 3:55 | Dashboard: **Needs you** and **Fixture activity**. | "With drafts allowed, this happens on its own every few minutes. Anything it can't handle safely lands here, with the reason." |
 | 4:05 | **Scheduling threads** card: the agreed thread. Click **Review and add to calendar**, then **Add to my calendar**. Show the event in Google Calendar. | "Here both sides agreed on a time. Review runs one last check with fresh calendar data. Then one click adds it: no guests, no invitations sent." |
 | 4:25 | Terminal: `kubectl -n fixture get pods`, then `kubectl -n fixture get hpa`. Cut to the green Actions run and the Vertex pipeline graph with its `validate` and `deploy-classifier` steps. | "Behind it: the pods on GKE, autoscalers on the api and chat, the deploy job from our last merge, and the pipeline where the gate decided whether the classifier ships." |
 
@@ -68,7 +68,7 @@ for clicks and page loads in the demo.
 
 | On screen | Narration |
 |---|---|
-| The QR code and the live URL. Then the team names. | "Fixture: autonomous where it's safe, checked in code everywhere else. Scan the code to try the demo chat. Thanks for watching." |
+| The QR code and the live URL. Then the team names. | "Fixture: autonomous where it's safe, checked in code everywhere else. Thanks for watching." |
 
 ## After recording
 
