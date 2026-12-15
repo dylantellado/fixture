@@ -44,9 +44,10 @@ import tiers
 from times import Interval
 
 DEFAULT_MEETING_MINUTES = 30
-# The drafter's rules format version ("version" in src/drafter/rules/default_rules.json).
+# The defaults' version ("version" in rules/default_rules.json, an identical copy of the
+# drafter's), so a rules_version here always matches the drafter's for the same rules.
 # test_booking.py checks it still matches.
-RULES_FORMAT_VERSION = "2.0"
+RULES_FORMAT_VERSION = rules_format.DEFAULTS["version"]
 TIER_NAMES = {"fixed": "Fixed", "protected": "Protected", "flexible": "Flexible"}
 
 

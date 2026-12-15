@@ -10,11 +10,13 @@ from conftest import tiers, weekly
 from rules import InMemoryRulesStore, rules_for
 
 
-def test_defaults_match_the_spec_and_version_1_behavior():
+def test_defaults_match_the_spec():
     r = rules_for("anyone@example.com")
-    assert r.version == "2.0"
-    assert all((r.weekly_hours.for_day(d).start, r.weekly_hours.for_day(d).end) == ("08:00", "20:00")
-               for d in rules.WEEKDAYS)
+    assert r.version == "2.1"
+    # Version 2.1: 9 AM-6 PM Monday to Friday, no meetings on weekends.
+    assert all((r.weekly_hours.for_day(d).start, r.weekly_hours.for_day(d).end) == ("09:00", "18:00")
+               for d in ("mon", "tue", "wed", "thu", "fri"))
+    assert r.weekly_hours.sat is None and r.weekly_hours.sun is None
     assert (r.min_notice_hours, r.buffer_minutes, r.default_meeting_minutes, r.horizon_days) == (24, 15, 30, 14)
     assert r.event_tiers.model_dump() == tiers()  # no keywords: every event is Protected
 
@@ -24,8 +26,8 @@ def test_stored_then_request_overrides_apply_in_order():
     r = rules_for("sam@example.edu", {"buffer_minutes": 0}, store)
     assert r.buffer_minutes == 0  # the request wins
     assert r.min_notice_hours == 48  # the stored setting stays
-    assert r.version.startswith("2.0+") and len(r.version) == len("2.0+") + 8
-    assert rules_for("other@example.edu", None, store).version == "2.0"  # someone else: defaults
+    assert r.version.startswith("2.1+") and len(r.version) == len("2.1+") + 8
+    assert rules_for("other@example.edu", None, store).version == "2.1"  # someone else: defaults
 
 
 def test_same_rules_give_the_same_version_and_different_rules_a_different_one():
@@ -52,7 +54,7 @@ def test_check_returns_the_canonical_rules_to_store_and_send_back():
 
 def test_an_empty_rules_object_is_the_defaults():
     effective, canonical = rules.check({})
-    assert canonical == {} and effective.version == "2.0"
+    assert canonical == {} and effective.version == "2.1"
 
 
 def errors(user_rules: dict) -> list[dict]:
@@ -114,7 +116,7 @@ def test_default_file_is_complete_and_valid():
     data = json.loads(rules.DEFAULT_RULES_PATH.read_text())
     data.pop("notes")
     assert set(data) == set(rules.Rules.model_fields)
-    assert rules.Rules(**data).version == "2.0"
+    assert rules.Rules(**data).version == "2.1"
 
 
 @pytest.mark.parametrize("title, tier", [
@@ -141,7 +143,8 @@ def test_default_tier_can_be_flexible():
 
 def test_describe():
     assert rules.describe(rules_for("")) == (
-        "8:00 AM-8:00 PM every day, 24 h notice, 15 min buffer around busy events, up to 14 days ahead")
+        "Mon-Fri 9:00 AM-6:00 PM, 24 h notice, 15 min buffer around busy events, up to 14 days ahead")
+    assert rules.describe(rules_for("", {"weekly_hours": weekly()})).startswith("8:00 AM-8:00 PM every day, ")
     custom = rules_for("", {"weekly_hours": weekly("09:00", "17:00", ("mon", "tue", "wed", "thu", "fri"))
                             | {"sat": {"start": "10:00", "end": "14:00"}},
                             "event_tiers": tiers(flexible=["gym"]), "min_notice_hours": 12})

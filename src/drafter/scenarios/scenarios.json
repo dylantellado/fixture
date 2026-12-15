@@ -87,7 +87,7 @@
     },
     {
       "name": "proposed_times_too_soon_or_late",
-      "about": "The sender proposes today (less than 24 hours' notice), tomorrow at 7am and Wednesday at 9pm (outside 8am-8pm). Counter-offer.",
+      "about": "The sender proposes today (less than 24 hours' notice), tomorrow at 7am and Wednesday at 9pm (outside 9am-6pm). Counter-offer.",
       "classification": {"label": "proposed_times", "needs_response": true, "reason": "D2: offers specific times."},
       "thread": [
         {"from": "Alex Kim <alex.kim@example.edu>", "to": "sam.rivera@example.edu",
@@ -226,7 +226,7 @@
     },
     {
       "name": "daylight_saving_change",
-      "about": "Asked on Thu Oct 29, before clocks change on Sun Nov 1. Times on both sides of the change stay 8am-8pm local.",
+      "about": "Asked on Thu Oct 29, before clocks change on Sun Nov 1. Times on both sides of the change stay 9am-6pm local, weekdays only.",
       "now": "2026-10-29T15:00:00-04:00",
       "calendar": "dst",
       "classification": {"label": "new_request", "needs_response": true, "reason": "D1: asks to meet."},

@@ -1,7 +1,8 @@
 """Tests for the chat page: GET /chat, POST /api/chat, chat_inputs.py and chat_client.py.
 
-The chat service, the api and Google are never called: every test uses fakes and
-made-up people, emails and events.
+The chat service and Google are never called: every test uses fakes and made-up
+people, emails and events. The chat is for signed-in users only (the public demo over
+fictional mailboxes is gone).
 """
 
 import json
@@ -18,21 +19,15 @@ from google.oauth2.credentials import Credentials
 from googleapiclient.errors import HttpError
 from itsdangerous import TimestampSigner
 
-import api_client
 import calendar_writer
 import chat_client
 import chat_inputs
 import classifier_client
-import demo_limits
 import gmail_writer
 import google_data
 import main
 
 USER = "casey.chat@example.com"
-USERS = [
-    {"user_id": "user_01", "name": "Priya Shah", "indexed_at": "2026-10-20T01:20:48+00:00"},
-    {"user_id": "user_02", "name": "Marcus Bell", "indexed_at": "2026-10-20T01:20:48+00:00"},
-]
 ANSWER = {
     "reply": "Your Northbridge interview is Thursday, Nov 12 at 3:30 PM.",
     "sources": [{"kind": "email", "id": "m1", "thread_id": "t1", "title": "Northbridge interview",
@@ -77,8 +72,10 @@ def chat_service(monkeypatch):
 
 
 @pytest.fixture
-def api(monkeypatch):
-    monkeypatch.setattr(api_client, "list_users", lambda: USERS)
+def quick_payload(monkeypatch):
+    """Skip reading Google: account_payload returns a minimal request (for tests about the route itself)."""
+    monkeypatch.setattr(chat_inputs, "account_payload", lambda creds, cache, tracking, user, messages, rules: {
+        "mode": "account", "messages": chat_inputs.recent_messages(messages), "schedule": None, "emails": None})
 
 
 @pytest.fixture
@@ -131,113 +128,38 @@ def browser(monkeypatch, signed_in: bool) -> TestClient:
 # --- The page -------------------------------------------------------------------------------
 
 
-def test_page_signed_out_is_demo_only(monkeypatch, api):
-    page = browser(monkeypatch, signed_in=False).get("/chat")
-    assert page.status_code == 200
-    assert 'data-mode="demo"' in page.text
-    assert "My account" not in page.text  # no account mode without sign-in
-    assert "Sign in</a> to ask about your own calendar" in page.text
-    assert '<option value="user_01" selected>Priya Shah</option>' in page.text
-    assert 'href="/chat" aria-current="page">Chat</a>' in page.text  # in the top bar
-    assert "Demo data · fictional mailboxes" in page.text
-    config = json.loads(re.search(r'id="chat-config">(.*?)</script>', page.text).group(1))
-    assert config["demo"]["user_01"] == main.EXAMPLE_QUESTIONS["user_01"]
+def test_page_needs_sign_in(monkeypatch):
+    response = browser(monkeypatch, signed_in=False).get("/chat", follow_redirects=False)
+    assert response.status_code == 303 and response.headers["location"] == "/"
 
 
-def test_page_signed_in_starts_in_account_mode(monkeypatch, api):
+def test_page_signed_in_asks_about_the_account(monkeypatch):
     page = browser(monkeypatch, signed_in=True).get("/chat")
     assert page.status_code == 200
-    assert 'data-mode="account"' in page.text
-    assert "My account" in page.text and "Demo mailbox" in page.text
     assert "Your account · read-only" in page.text
+    assert 'href="/chat" aria-current="page">Chat</a>' in page.text  # in the top bar
+    assert "Demo" not in page.text and "mailbox" not in page.text.lower()
     config = json.loads(re.search(r'id="chat-config">(.*?)</script>', page.text).group(1))
-    assert config["account"] == main.ACCOUNT_QUESTIONS
+    assert config == {"examples": main.ACCOUNT_QUESTIONS}
 
 
-def test_page_signed_in_can_open_a_demo_mailbox(monkeypatch, api):
+def test_old_demo_links_open_the_account_chat(monkeypatch):
     page = browser(monkeypatch, signed_in=True).get("/chat?mode=demo&mailbox=user_02")
-    assert 'data-mode="demo"' in page.text
-    assert '<option value="user_02" selected>Marcus Bell</option>' in page.text
+    assert page.status_code == 200 and "Your account · read-only" in page.text
 
 
-def test_page_shows_a_friendly_error_when_the_api_is_down(monkeypatch):
-    def down():
-        raise api_client.ApiUnavailable("refused")
-    monkeypatch.setattr(api_client, "list_users", down)
-    page = browser(monkeypatch, signed_in=False).get("/chat")
-    assert page.status_code == 200
-    assert "available right now. Try again in a minute" in page.text
-    assert "Traceback" not in page.text
+# --- POST /api/chat: per-account limits (usage_limits.py) ------------------------------------
 
 
-def test_page_says_when_no_mailbox_is_indexed(monkeypatch):
-    monkeypatch.setattr(api_client, "list_users", lambda: [])
-    page = browser(monkeypatch, signed_in=False).get("/chat")
-    assert "set up yet. Try again later" in page.text
+def ask(client, text="When am I free on Thursday?"):
+    return client.post("/api/chat", json={"messages": [user_message(text)]})
 
 
-# --- POST /api/chat: demo mode --------------------------------------------------------------
-
-
-def test_demo_request_matches_the_contract(monkeypatch, api, chat_service, no_google_writes):
-    response = browser(monkeypatch, signed_in=False).post(
-        "/api/chat", json={"mode": "demo", "mailbox": "user_02", "messages": [user_message()]})
-    assert response.status_code == 200
-    assert response.json() == {**ANSWER, "sources": [{"kind": "email", "title": "Northbridge interview",
-                                                      "detail": ANSWER["sources"][0]["detail"]}]}  # no Gmail link
-    [sent] = chat_service
-    assert set(sent) == {"mode", "messages", "now", "user", "mailbox", "schedule", "emails"}
-    assert sent["mode"] == "demo" and sent["mailbox"] == "user_02"
-    assert sent["schedule"] is None and sent["emails"] is None
-    assert sent["messages"] == [user_message()]
-    assert sent["user"] == {"name": "Marcus Bell", "email": "user_02@demo.example", "timezone": "America/New_York"}
-    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d", sent["now"])  # ISO 8601 with an offset
-
-
-def test_demo_defaults_to_the_first_mailbox(monkeypatch, api, chat_service):
-    browser(monkeypatch, signed_in=False).post("/api/chat", json={"mode": "demo", "messages": [user_message()]})
-    assert chat_service[0]["mailbox"] == "user_01"
-
-
-def test_demo_unknown_mailbox(monkeypatch, api, chat_service):
-    response = browser(monkeypatch, signed_in=False).post(
-        "/api/chat", json={"mode": "demo", "mailbox": "user_99", "messages": [user_message()]})
-    assert response.status_code == 400
-    assert "isn't available" in response.json()["error"]
-    assert chat_service == []
-
-
-@pytest.mark.parametrize("users, error, status", [
-    (api_client.ApiUnavailable("refused"), "api_down", 503),
-    (api_client.ApiError("API returned 418"), "api_down", 503),
-    ([], "no_users", 503),
-])
-def test_demo_when_the_api_has_no_mailboxes(monkeypatch, chat_service, users, error, status):
-    def list_users():
-        if isinstance(users, Exception):
-            raise users
-        return users
-    monkeypatch.setattr(api_client, "list_users", list_users)
-    response = browser(monkeypatch, signed_in=False).post(
-        "/api/chat", json={"mode": "demo", "messages": [user_message()]})
-    assert response.status_code == status
-    assert response.json() == {"error": main.CHAT_ERRORS[error], "code": error}
-    assert chat_service == []
-
-
-# --- POST /api/chat: the public demo's limits (demo_limits.py) ----------------------------------
-
-
-def ask_demo(client, forwarded_for=None):
-    headers = {"X-Forwarded-For": forwarded_for} if forwarded_for else {}
-    return client.post("/api/chat", json={"mode": "demo", "messages": [user_message()]}, headers=headers)
-
-
-def test_too_many_demo_questions_get_a_friendly_429(monkeypatch, api, chat_service, fresh_demo_limits):
-    client = browser(monkeypatch, signed_in=False)
+def test_too_many_questions_get_a_friendly_429(monkeypatch, chat_service, quick_payload):
+    client = browser(monkeypatch, signed_in=True)
     for _ in range(10):
-        assert ask_demo(client).status_code == 200
-    response = ask_demo(client)
+        assert ask(client).status_code == 200
+    response = ask(client)
     assert response.status_code == 429
     assert response.json()["code"] == "rate_minute"
     assert "Wait a moment, then try again." in response.json()["error"]  # shown as is by chat.js
@@ -245,59 +167,22 @@ def test_too_many_demo_questions_get_a_friendly_429(monkeypatch, api, chat_servi
     assert len(chat_service) == 10  # the refused question never reached the chat service
 
 
-def test_each_demo_answer_is_charged_its_gemini_calls(monkeypatch, api, fresh_demo_limits):
-    monkeypatch.setattr(chat_client, "chat", lambda payload: {**ANSWER, "gemini_calls": 2})
-    response = ask_demo(browser(monkeypatch, signed_in=False))
-    assert response.status_code == 200 and "gemini_calls" not in response.json()  # the page never sees it
-    assert fresh_demo_limits.usage() == {"questions": 1, "gemini_calls": 2}
-
-
-@pytest.mark.parametrize("error", [chat_client.ChatUnavailable("chat service returned 500"),
-                                   chat_client.ChatError(400)])
-def test_a_failed_demo_answer_is_still_charged(monkeypatch, api, fresh_demo_limits, error):
-    def fail(payload):
-        raise error
-    monkeypatch.setattr(chat_client, "chat", fail)
-    assert ask_demo(browser(monkeypatch, signed_in=False)).status_code in (502, 503)
-    assert fresh_demo_limits.usage()["gemini_calls"] == demo_limits.UNKNOWN_GEMINI_CALLS
-
-
-def test_when_todays_budget_is_spent_the_demo_says_come_back_tomorrow(monkeypatch, api, chat_service,
-                                                                     fresh_demo_limits):
-    fresh_demo_limits.charge(fresh_demo_limits.limits.gemini_calls_per_day)
-    response = ask_demo(browser(monkeypatch, signed_in=False))
-    assert response.status_code == 429 and response.json()["code"] == "demo_budget"
-    assert chat_service == []
-
-
-def test_signed_in_chat_is_not_limited(monkeypatch, chat_service, fresh_demo_limits):
-    fresh_demo_limits.charge(fresh_demo_limits.limits.gemini_calls_per_day)  # the demo's budget is spent
-    spent = fresh_demo_limits.usage()
+def test_the_daily_limit_says_when_it_resets(monkeypatch, chat_service, quick_payload, fresh_usage_limits):
+    monkeypatch.setitem(fresh_usage_limits.limits, "chat", main.usage_limits.Limit(per_minute=99, per_day=2,
+                                                                                    noun="questions"))
     client = browser(monkeypatch, signed_in=True)
-    monkeypatch.setattr(chat_inputs, "account_payload", lambda *a, **k: {
-        "mode": "account", "messages": [user_message()], "schedule": None, "emails": None})
-    response = client.post("/api/chat", json={"mode": "account", "messages": [user_message()]})
-    assert response.status_code == 200
-    assert fresh_demo_limits.usage() == spent  # not counted against the demo
-
-
-def test_behind_the_load_balancer_each_visitor_is_counted_separately(monkeypatch, api, chat_service, tmp_path):
-    limiter = demo_limits.DemoLimiter(tmp_path / "lb.db", demo_limits.Limits(per_minute=1, forwarded_client_index=2))
-    monkeypatch.setattr(main, "demo_limiter", limiter)
-    client = browser(monkeypatch, signed_in=False)
-    assert ask_demo(client, "203.0.113.7, 34.120.1.1").status_code == 200
-    # Making up a first entry doesn't make the same visitor someone new...
-    assert ask_demo(client, "1.2.3.4, 203.0.113.7, 34.120.1.1").status_code == 429
-    # ...but a different visitor is.
-    assert ask_demo(client, "198.51.100.4, 34.120.1.1").status_code == 200
+    assert ask(client).status_code == 200 and ask(client).status_code == 200
+    response = ask(client)
+    assert response.status_code == 429 and response.json()["code"] == "rate_day"
+    assert "resets at midnight UTC" in response.json()["error"]
+    assert len(chat_service) == 2
 
 
 # --- POST /api/chat: account mode -----------------------------------------------------------
 
 
 def test_account_mode_needs_sign_in(monkeypatch, chat_service, no_google_writes):
-    response = browser(monkeypatch, signed_in=False).post(
-        "/api/chat", json={"mode": "account", "messages": [user_message()]})
+    response = browser(monkeypatch, signed_in=False).post("/api/chat", json={"messages": [user_message()]})
     assert response.status_code == 401
     assert response.json()["code"] == "signed_out"
     assert chat_service == []
@@ -308,17 +193,16 @@ def test_account_request_matches_the_contract(monkeypatch, chat_service, fake_go
     main.label_cache.save(USER, "m1", {"label": "new_request", "needs_response": True, "reason": "asks to meet",
                                        "model": "fake", "rules_version": "labels-1"})
     rules = {**main.drafter_client.rules_defaults()["rules"], "horizon_days": 10}
-    main.user_settings.save_rules(USER, rules, "2.0+test")
+    main.user_settings.save_rules(USER, rules, "2.1+test")
     main.tracking.save_result(USER, "t1", ["m1"], {"stage": "waiting_on_me", "waiting_on": "me"})
     main.tracking.save_result(USER, "t9", ["m9"], {
         "stage": "time_agreed", "meeting_time": {"start": "2030-01-08T15:30:00-05:00",
                                                  "end": "2030-01-08T16:00:00-05:00", "label": "Tue, Jan 8"}})
     main.tracking.save_result(USER, "t5", ["m5"], {"stage": "not_scheduling"})  # left out
 
-    response = browser(monkeypatch, signed_in=True).post(
-        "/api/chat", json={"mode": "account", "messages": [user_message()]})
+    response = browser(monkeypatch, signed_in=True).post("/api/chat", json={"messages": [user_message()]})
     assert response.status_code == 200
-    # Email and thread sources link to Gmail in account mode.
+    # Email and thread sources link to Gmail.
     assert response.json()["sources"][0]["url"] == "https://mail.google.com/mail/u/0/#all/t1"
 
     [sent] = chat_service
@@ -359,7 +243,7 @@ def test_account_mode_without_saved_rules_sends_empty_rules(monkeypatch, chat_se
     monkeypatch.setattr(classifier_client, "health", lambda: (_ for _ in ()).throw(
         classifier_client.ClassifierUnavailable("down")))
     main.user_settings.delete_rules(USER)
-    browser(monkeypatch, signed_in=True).post("/api/chat", json={"mode": "account", "messages": [user_message()]})
+    browser(monkeypatch, signed_in=True).post("/api/chat", json={"messages": [user_message()]})
     [sent] = chat_service
     assert sent["schedule"]["rules"] == {}
     assert ("calendar", 14) in fake_google  # the drafter's default horizon
@@ -370,8 +254,7 @@ def test_account_mode_google_error(monkeypatch, chat_service, no_google_writes):
     def broken(creds, days=14):
         raise HttpError(httplib2.Response({"status": 500}), b"{}")
     monkeypatch.setattr(google_data, "fetch_calendar_context", broken)
-    response = browser(monkeypatch, signed_in=True).post(
-        "/api/chat", json={"mode": "account", "messages": [user_message()]})
+    response = browser(monkeypatch, signed_in=True).post("/api/chat", json={"messages": [user_message()]})
     assert response.status_code == 502
     assert response.json()["code"] == "google"
     assert chat_service == []
@@ -385,23 +268,22 @@ def test_account_mode_google_error(monkeypatch, chat_service, no_google_writes):
     (chat_client.ChatBusy("rate limited"), "chat_busy", 503),
     (chat_client.ChatError(422), "chat_error", 502),
 ])
-def test_chat_service_errors_are_friendly(monkeypatch, api, error, code, status):
+def test_chat_service_errors_are_friendly(monkeypatch, quick_payload, error, code, status):
     def fail(payload):
         raise error
     monkeypatch.setattr(chat_client, "chat", fail)
-    response = browser(monkeypatch, signed_in=False).post(
-        "/api/chat", json={"mode": "demo", "messages": [user_message()]})
+    response = ask(browser(monkeypatch, signed_in=True))
     assert response.status_code == status
     assert response.json() == {"error": main.CHAT_ERRORS[code], "code": code}
     assert "Traceback" not in response.text
 
 
-def test_only_the_last_20_messages_are_sent(monkeypatch, api, chat_service):
+def test_only_the_last_20_messages_are_sent(monkeypatch, quick_payload, chat_service):
     messages = []
     for i in range(30):
         messages += [{"role": "user", "content": f"question {i}"}, {"role": "assistant", "content": f"answer {i}"}]
     messages.append(user_message("last question"))
-    response = browser(monkeypatch, signed_in=False).post("/api/chat", json={"mode": "demo", "messages": messages})
+    response = browser(monkeypatch, signed_in=True).post("/api/chat", json={"messages": messages})
     assert response.status_code == 200
     sent = chat_service[0]["messages"]
     assert len(sent) == 20
@@ -409,18 +291,16 @@ def test_only_the_last_20_messages_are_sent(monkeypatch, api, chat_service):
 
 
 @pytest.mark.parametrize("body", [
-    {"mode": "chatty", "messages": [user_message()]},
-    {"mode": "demo", "messages": []},
-    {"mode": "demo", "messages": [{"role": "user", "content": ""}]},
-    {"mode": "demo", "messages": [{"role": "user", "content": "x" * 2001}]},
-    {"mode": "demo", "messages": [{"role": "system", "content": "hi"}]},
-    {"mode": "demo", "messages": [user_message(), {"role": "assistant", "content": "the last one isn't the user's"}]},
-    {"mode": "demo", "mailbox": "../user_01", "messages": [user_message()]},
-    {"mode": "demo", "messages": [user_message()] * 101},
-    {"messages": [user_message()]},
+    {"messages": []},
+    {"messages": [{"role": "user", "content": ""}]},
+    {"messages": [{"role": "user", "content": "x" * 2001}]},
+    {"messages": [{"role": "system", "content": "hi"}]},
+    {"messages": [user_message(), {"role": "assistant", "content": "the last one isn't the user's"}]},
+    {"messages": [user_message()] * 101},
+    {"mode": "account"},
 ])
-def test_invalid_input_is_422(monkeypatch, api, chat_service, body):
-    response = browser(monkeypatch, signed_in=False).post("/api/chat", json=body)
+def test_invalid_input_is_422(monkeypatch, quick_payload, chat_service, body):
+    response = browser(monkeypatch, signed_in=True).post("/api/chat", json=body)
     assert response.status_code == 422
     assert chat_service == []
 
@@ -428,7 +308,7 @@ def test_invalid_input_is_422(monkeypatch, api, chat_service, body):
 # --- Shaping the answer ---------------------------------------------------------------------
 
 
-def test_shown_answer_links_only_plain_gmail_ids_in_account_mode():
+def test_shown_answer_links_only_plain_gmail_ids():
     answer = {"reply": "Here you go.", "grounded": False, "tools_used": ["scheduling_threads", "find_free_times"],
               "sources": [
                   {"kind": "thread", "thread_id": "18c2f_a-1", "title": "Coffee", "detail": "Waiting on you"},
@@ -437,14 +317,14 @@ def test_shown_answer_links_only_plain_gmail_ids_in_account_mode():
                   {"kind": "weird", "title": None},
                   "not a source",
               ]}
-    shown = chat_inputs.shown_answer(answer, "account")
+    shown = chat_inputs.shown_answer(answer)
     assert shown["grounded"] is False and shown["reply"] == "Here you go."
     assert shown["sources"][0]["url"] == "https://mail.google.com/mail/u/0/#all/18c2f_a-1"
     assert "url" not in shown["sources"][1]  # not a Gmail id
     assert "url" not in shown["sources"][2]
     assert shown["sources"][3] == {"kind": "email", "title": "", "detail": ""}
     assert len(shown["sources"]) == 4
-    assert chat_inputs.shown_answer({}, "demo") == {"reply": "", "sources": [], "tools_used": [], "grounded": False}
+    assert chat_inputs.shown_answer({}) == {"reply": "", "sources": [], "tools_used": [], "grounded": False}
 
 
 def test_now_in_falls_back_to_utc_for_an_unknown_zone():

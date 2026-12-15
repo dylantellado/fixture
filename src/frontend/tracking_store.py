@@ -7,6 +7,8 @@ Fixture formatted, e.g. "Thu, Nov 12, 3:30–4:00 PM EST"). Never the email's te
 subject, sender or attendees, the tracker's summary or reasons (they can quote
 emails), or the event's title: the dashboard reads those live from Gmail and the
 tracker. Rows are kept when the user signs out, so a thread is never booked twice.
+"Delete my data" deletes them (delete_account); calendar_writer still refuses to add a
+second event for a thread, from the private marker on the event it added.
 
 Booking: event_id is the calendar event Fixture created after the user approved
 it. A thread gets at most one Fixture event, ever. claim_booking() takes the
@@ -145,6 +147,11 @@ class TrackingStore:
             db.execute("UPDATE tracked_threads SET booking = NULL, booking_at = NULL, updated_at = ? "
                        "WHERE account = ? AND thread_id = ? AND booking = 'creating'",
                        (_now(), account_key(email), thread_id))
+
+    def delete_account(self, email: str) -> None:
+        """Remove every tracked thread of this account ("Delete my data" on the settings page)."""
+        with self._connect() as db:
+            db.execute("DELETE FROM tracked_threads WHERE account = ?", (account_key(email),))
 
     def booked(self, email: str, thread_id: str, event_id: str) -> None:
         """Fixture created (or found) the thread's event: the thread is booked."""

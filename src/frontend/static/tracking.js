@@ -1,10 +1,11 @@
 // "Scheduling threads" on the dashboard.
 //
 // "Details" (or "Review and add to calendar") asks the web app (POST /api/tracking/review)
-// to track the thread again with fresh Gmail and Calendar data. The panel shows where the
-// thread stands, why, and the tracker's checks. When both sides agreed on a time, it shows
-// the event exactly as Fixture would add it (no guests: no one is invited or notified) and an
-// "Add to my calendar" button. A time that breaks the user's notice or how-far-ahead rule
+// to track the thread again with fresh Gmail and Calendar data, and becomes "Hide". The panel
+// shows where the thread stands, why, a link to Fixture's reply when it's waiting in Gmail
+// drafts, and the tracker's checks (folded into one line when they all pass; "Check again"
+// reviews once more). When both sides agreed on a time, it shows the event exactly as Fixture
+// would add it (no guests: no one is invited or notified) and an "Add to my calendar" button. A time that breaks the user's notice or how-far-ahead rule
 // needs a ticked box first. Adding it (POST /api/tracking/approve) is the only way Fixture
 // writes to a calendar, and the web app checks the thread once more before it does.
 //
@@ -66,6 +67,25 @@
     }), "check-list");
   }
 
+  // "✓ 9 checks passed", which opens to the list; failed checks are listed open.
+  function checksFold(checks) {
+    const failed = checks.filter((c) => !c.passed).length;
+    const fold = el("details", failed ? "checks-fold has-failed" : "checks-fold");
+    fold.open = failed > 0;
+    const n = checks.length;
+    fold.append(el("summary", "", failed ? `✗ ${failed} of ${n} checks failed` : `✓ ${n === 1 ? "1 check" : `${n} checks`} passed`),
+      checksList(checks));
+    return fold;
+  }
+
+  function link(text, href) {
+    const a = el("a", "link", text);
+    a.href = href;
+    a.target = "_blank";
+    a.rel = "noopener";
+    return a;
+  }
+
   async function post(url, body) {
     try {
       const response = await fetch(url, {
@@ -84,10 +104,10 @@
     const details = el("div", "event-preview");
     details.append(el("strong", "", ev.title), el("p", "", ev.when));
     if (ev.location) details.append(el("p", "muted", `Where: ${ev.location}`));
-    ev.description.split("\n").forEach((line) => details.append(el("p", "muted", line)));
-    if (ev.not_invited.length) {
-      details.append(el("p", "move-note", `Not invited: ${ev.not_invited.join(", ")}. The event goes on your calendar only.`));
-    }
+    if (ev.with.length) details.append(el("p", "muted", `With: ${ev.with.join(", ")}`));
+    ev.details.forEach((line) => details.append(el("p", "muted", line)));
+    // Said once: the event goes on the user's calendar only.
+    details.append(el("p", "move-note", "Only on your calendar: no one is invited or notified."));
 
     const actions = el("div", "draft-actions");
     if (!data.can_book) {
@@ -125,11 +145,18 @@
     if (data.reasons.length) result.append(list(data.reasons, "draft-warnings"));
     if (data.warnings.length) result.append(list(data.warnings, "draft-warnings"));
     const grid = el("div", "draft-grid");
+    if (box.dataset.draftUrl) {
+      grid.append(section("Your reply", el("p", "muted", "Fixture's reply is waiting in your Gmail drafts."),
+        link("Review it in Gmail", box.dataset.draftUrl)));
+    }
     if (data.event) grid.append(eventSection(box, data));
     else if (data.already_added) grid.append(section("Event", el("p", "muted", "Fixture already added a meeting for this thread to your calendar; it never adds a second one.")));
-    if (data.checks.length) grid.append(section("Checks", checksList(data.checks)));
+    if (data.checks.length) grid.append(section("Checks", checksFold(data.checks)));
     result.append(grid);
-    result.append(el("p", "draft-note", `Fixture never adds an event without your approval, and never invites anyone. Rules v${data.rules_version || "2.0"}.`));
+    const tools = el("div", "panel-tools");
+    tools.append(el("span", "draft-note", `Rules v${data.rules_version || "2.1"}`),
+      button("Check again", "link-btn", () => review(box)));
+    result.append(tools);
     return result;
   }
 
@@ -142,6 +169,14 @@
     return result;
   }
 
+  // The row's button: its own label and look while the panel is closed; a plain "Hide" while it's open,
+  // so the panel's "Add to my calendar" is the only main button.
+  function showTrigger(trigger, open) {
+    if (!trigger.dataset.closedClass) trigger.dataset.closedClass = trigger.className;
+    trigger.className = open ? "btn-ghost btn-small btn-track" : trigger.dataset.closedClass;
+    trigger.textContent = open ? "Hide" : trigger.dataset.label || "Details";
+  }
+
   async function review(box) {
     const panel = box.querySelector(".draft-panel");
     const trigger = box.querySelector(".btn-track");
@@ -150,8 +185,20 @@
     panel.replaceChildren(loading("Checking the thread and your calendar… this takes a few seconds."));
     const {ok, data} = await post("/api/tracking/review", {thread_id: box.dataset.threadId});
     trigger.disabled = false;
-    trigger.textContent = "Check again";
+    showTrigger(trigger, true);
     panel.replaceChildren(ok ? render(box, data) : renderError(box, data.error, false));
+  }
+
+  // The row's button: the first click reviews; then it hides and shows the panel ("Check again" refreshes).
+  function toggle(box) {
+    const panel = box.querySelector(".draft-panel");
+    const trigger = box.querySelector(".btn-track");
+    if (!panel.hasChildNodes()) {
+      review(box);
+    } else {
+      panel.hidden = !panel.hidden;
+      showTrigger(trigger, !panel.hidden);
+    }
   }
 
   async function approve(box, data, confirm, add, status) {
@@ -169,17 +216,13 @@
     done.append(el("strong", "", "Added to your calendar"),
       el("p", "", `${answer.when}. No one was invited or notified.`));
     if (answer.html_link && answer.html_link.startsWith("https://")) {
-      const link = el("a", "link", "Open it in Google Calendar");
-      link.href = answer.html_link;
-      link.target = "_blank";
-      link.rel = "noopener";
-      done.append(link);
+      done.append(link("Open it in Google Calendar", answer.html_link));
     }
     panel.replaceChildren(done);
     box.querySelector(".btn-track").hidden = true;
   }
 
   document.querySelectorAll(".track").forEach((box) => {
-    box.querySelector(".btn-track").addEventListener("click", () => review(box));
+    box.querySelector(".btn-track").addEventListener("click", () => toggle(box));
   });
 })();

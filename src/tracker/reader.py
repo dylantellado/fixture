@@ -104,11 +104,12 @@ agreed). Otherwise null.
 - attendee_ids: the ids (from PARTICIPANTS) of the people the user will meet. Leave out people who
   only made an introduction, assistants who only arranged the time (unless they will attend), and
   the user.
-- title: a short, neutral calendar title that every attendee will see, with the names and the
-  meeting's purpose, e.g. "Sam Rivera / Jordan Lee: Northbridge analyst call". No dates, times,
-  email addresses, links, phone numbers or notes about scheduling.
-- location: a physical place copied exactly from the thread (e.g. "Room 310, Maxwell Dworkin"), or
-  null. Not a link.
+- title: what the meeting is for, in a few words, as the user would name it on their own calendar,
+  e.g. "Northbridge analyst call", "Coffee chat", "Project check-in". No people's names (Fixture adds
+  who it's with), dates, times, email addresses, links, phone numbers or notes about scheduling.
+- location: where the meeting happens, copied exactly from the thread: a physical place (e.g. "Room
+  310, Maxwell Dworkin"), or the video or phone service the thread names when it gives no link (e.g.
+  "Zoom", "Google Meet"), or null. Not a link.
 - video_link: a video call link copied exactly from the thread, or null.
 - phone: the phone number for the call copied exactly from the thread, or null.
 Never make up a time, place, link or number: if the thread doesn't say, use null.

@@ -6,8 +6,10 @@ import json
 from datetime import datetime
 from pathlib import Path
 
+import pytest
+
 import facts
-from booking import build_event, calendar_checks, event_details, safe_title
+from booking import build_event, calendar_checks, compose_title, event_details, safe_title
 from booking_rules import (RULES_FORMAT_VERSION, RulesResult, UserRules, default_meeting_minutes,
                            rules_version)
 from conftest import NOW, NY, default_thread, dt
@@ -49,7 +51,7 @@ def test_a_free_time_is_ready():
     assert [c.name for c in result.checks] == ["in_the_future", "not_on_calendar_yet", "no_clash",
                                                "no_other_event_for_thread", "calendar_checked_that_far",
                                                "user_rules"]
-    assert detail(result, "user_rules").startswith("Follows your rules (v2.0)")
+    assert detail(result, "user_rules").startswith("Follows your rules (v2.1)")
 
 
 def test_back_to_back_follows_the_buffer_and_the_events_tier():
@@ -123,11 +125,11 @@ def test_the_rules_check_gets_the_requests_rules():
 
 def test_rules_version_and_length_follow_the_drafters_format():
     """The version is the drafter's: the same format version as its defaults file, and the same
-    hash for the same stored rules ("2.0+fc2bfd6c" is what src/drafter/rules.py gives RULES_V2)."""
+    hash for the same stored rules ("2.1+fc2bfd6c" is what src/drafter/rules.py gives RULES_V2)."""
     drafter = json.loads((HERE.parent / "drafter" / "rules" / "default_rules.json").read_text())
     assert drafter["version"] == RULES_FORMAT_VERSION
-    assert rules_version(RULES_V2) == "2.0+fc2bfd6c"
-    assert rules_version({}) == "2.0" and rules_version(None) is None
+    assert rules_version(RULES_V2) == "2.1+fc2bfd6c"
+    assert rules_version({}) == "2.1" and rules_version(None) is None
     assert default_meeting_minutes(RULES_V2) == 45 and default_meeting_minutes(None) == 30
     assert default_meeting_minutes({"default_meeting_minutes": 240}) == 240
     assert default_meeting_minutes({"default_meeting_minutes": 241}) == 30
@@ -163,14 +165,42 @@ def test_titles_with_contact_details_or_times_are_replaced():
                 "", "x" * 101, "<b>Call</b>"]:
         assert safe_title(bad) is None
     details = event_details(answer(title="Call on Nov 13 at 2pm"), PEOPLE, default_thread(), "Sam Rivera")
-    assert details.title == "Sam Rivera / Jordan Lee"
+    assert details.title == "Meeting with Jordan Lee"
+
+
+def person(pid, name, email=""):
+    return facts.Participant(pid, name, email or f"{pid.lower()}@example.com")
+
+
+@pytest.mark.parametrize("purpose, people, title", [
+    ("Coffee chat", [person("P1", "Alex Kim")], "Coffee chat with Alex Kim"),
+    # The review that started this: the model put the user's name in; the title is the user's own.
+    ("Dylan Tellado and Alex: Project check-in", [person("P1", "Alex")], "Project check-in with Alex"),
+    ("Sam Rivera / Jordan Lee: Northbridge analyst call", [person("P1", "Jordan Lee")],
+     "Northbridge analyst call with Jordan Lee"),
+    ("Coffee with Alex", [person("P1", "Alex Kim")], "Coffee with Alex"),  # already says who
+    ("Sync: Q4 plans", [person("P1", "Alex Kim")], "Sync: Q4 plans with Alex Kim"),  # a colon, but no names before it
+    (None, [person("P1", "Alex Kim"), person("P2", "Bo Li"), person("P3", "Cy Ng")],
+     "Meeting with Alex Kim, Bo Li and 1 other"),
+    (None, [person("P1", "", "jordan@example.com")], "Meeting with jordan"),
+    (None, [], "Meeting"),
+])
+def test_titles_say_what_and_who_without_the_user(purpose, people, title):
+    assert compose_title(purpose, people, "Dylan Tellado") == title
+
+
+def test_a_named_service_is_kept_as_the_location():
+    thread = default_thread("Friday at 2 works. 30 minutes on Zoom?")
+    details = event_details(answer(location="Zoom", video_link=None), PEOPLE, thread, "Sam Rivera")
+    assert details.location == "Zoom" and not details.warnings
+    assert event_details(answer(location="Google Meet", video_link=None), PEOPLE, thread, "Sam Rivera").location is None
 
 
 def test_the_event_body_holds_nothing_internal():
     details = event_details(answer(), PEOPLE, default_thread(), "Sam Rivera")
     event = build_event(MEETING, NY, details, "thread-1")
     assert event == {
-        "summary": "Sam Rivera / Jordan Lee: Northbridge analyst call",
+        "summary": "Northbridge analyst call with Jordan Lee",
         "start": {"dateTime": "2026-11-13T14:00:00-05:00", "timeZone": "America/New_York"},
         "end": {"dateTime": "2026-11-13T14:30:00-05:00", "timeZone": "America/New_York"},
         "attendees": [{"email": "jordan.lee@northbridge.example.com", "displayName": "Jordan Lee"}],

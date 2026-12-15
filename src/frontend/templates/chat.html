@@ -9,51 +9,19 @@
       <h1>Ask about your schedule</h1>
       <p class="muted">Your calendar, your inbox, and the threads Fixture follows, in plain words.</p>
     </div>
-    {# Which data the answers come from; static/chat.js swaps it when the mode changes. #}
-    <span class="demo-badge" id="chat-badge"
-          data-account="Your account · read-only"
-          data-demo="Demo data · fictional mailboxes">
-      {{ "Your account · read-only" if mode == "account" else "Demo data · fictional mailboxes" }}
-    </span>
+    <span class="scope-badge">Your account · read-only</span>
   </section>
 
-  <section class="card chat-card" id="chat" data-mode="{{ mode }}" data-signed-in="{{ 'true' if signed_in else 'false' }}">
+  <section class="card chat-card" id="chat">
     <div class="chat-toolbar">
-      {% if signed_in %}
-      <div class="segmented" role="group" aria-label="What to ask about">
-        <button type="button" data-mode="account" aria-pressed="{{ 'true' if mode == 'account' else 'false' }}">My account</button>
-        <button type="button" data-mode="demo" aria-pressed="{{ 'true' if mode == 'demo' else 'false' }}" {{ "disabled" if not users }}>Demo mailbox</button>
-      </div>
-      {% else %}
-      <p class="chat-signin small muted"><a href="/">Sign in</a> to ask about your own calendar and inbox.</p>
-      {% endif %}
-
-      {% if users %}
-      <label class="field chat-mailbox" {{ "hidden" if mode != "demo" }}>
-        <span>Mailbox</span>
-        <select id="chat-mailbox">
-          {% for u in users %}
-          <option value="{{ u.user_id }}" {{ "selected" if u.user_id == mailbox }}>{{ u.name or u.user_id }}</option>
-          {% endfor %}
-        </select>
-      </label>
-      {% endif %}
-
       <button type="button" class="btn-ghost chat-new" id="chat-new">New chat</button>
     </div>
-
-    {% if error %}
-    {# Only about the demo mailboxes; the account mode still works without the api. #}
-    <p class="alert chat-page-error" id="chat-page-error" role="alert" {{ "hidden" if mode != "demo" }}>{{ error }}</p>
-    {% endif %}
 
     {# The conversation. static/chat.js adds the messages; this is the empty state. #}
     <div class="chat-log" id="chat-log" aria-live="polite">
       <div class="chat-empty" id="chat-empty">
         <p class="chat-empty-title">Start with a question</p>
-        <p class="muted small" id="chat-empty-hint">
-          {% if mode == "account" %}About your calendar for the next two weeks, your recent inbox, and the threads Fixture follows.{% else %}About one fictional student's scheduling emails.{% endif %}
-        </p>
+        <p class="muted small">About your calendar for the next two weeks, your recent inbox, and the threads Fixture follows.</p>
         <div class="chat-examples" id="chat-examples"></div>
       </div>
     </div>
@@ -73,7 +41,7 @@
   </p>
 </main>
 
-{# Example questions for each mode and mailbox, for static/chat.js. #}
-<script type="application/json" id="chat-config">{{ {"account": account_examples, "demo": demo_examples} | tojson }}</script>
+{# Example questions for static/chat.js. #}
+<script type="application/json" id="chat-config">{{ {"examples": examples} | tojson }}</script>
 <script src="{{ url_for('static', path='chat.js') }}"></script>
 {% endblock %}

@@ -1,0 +1,101 @@
+{% extends "base.html" %}
+{% block title %}Set up · Fixture{% endblock %}
+{% from "_rules_fields.html" import days_table, number_fields %}
+{% block body %}
+{% include "_nav.html" %}
+
+{# First-run setup (main.py /setup): asked once per account, before the dashboard and before the
+   background check does anything. Saves the same rules as the settings page. #}
+<main class="dashboard settings setup">
+  <section class="intro">
+    <h1>Set up Fixture</h1>
+    <p class="muted">Three quick questions before Fixture starts. Every reply it drafts only offers times that follow
+      your answers, and it never books over anything on your calendar.</p>
+  </section>
+
+  {% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
+
+  {% if form %}
+  {% set limits = defaults.limits %}
+  <form method="post" action="/setup" class="rules-form" data-busy="Saving…" novalidate>
+    {% if errors %}
+    <div class="alert" role="alert">
+      <strong>Nothing was saved yet.</strong>
+      <ul>{% for e in errors %}<li>{{ e.message }}</li>{% endfor %}</ul>
+    </div>
+    {% endif %}
+
+    <section class="card settings-card">
+      <header class="card-head"><h2><span class="step">1</span>When can people meet with you?</h2></header>
+      <p class="settings-help">Fixture only offers times on the checked days, inside these hours, in your Google
+        Calendar's time zone{% if timezone %} ({{ timezone }}){% endif %}. Take dinners or evening calls? Extend
+        your hours past 6 PM. An end time of 12:00 AM means midnight.</p>
+      {{ days_table(form, field_errors) }}
+      <details class="setup-more" {% if field_errors.get("buffer_minutes") or field_errors.get("min_notice_hours")
+          or field_errors.get("horizon_days") or field_errors.get("default_meeting_minutes") %}open{% endif %}>
+        <summary>More rules: buffers, notice, how far ahead, meeting length</summary>
+        {{ number_fields(form, limits, field_errors) }}
+      </details>
+    </section>
+
+    <section class="card settings-card">
+      <header class="card-head"><h2><span class="step">2</span>Which events can never move?</h2></header>
+      <p class="settings-help">Fixture never books over anything on your calendar. Events you name here (classes,
+        practices, exams, shifts) are also never suggested for moving, even when you're fully booked. Type words from
+        their titles, separated by commas: "practice" matches "Soccer Practice".</p>
+      {% if suggestions %}
+      <div class="suggestions" aria-label="Suggestions from your calendar">
+        <span class="muted small">Repeating events on your calendar:</span>
+        {% for title in suggestions %}<button type="button" class="chip" data-keyword="{{ title }}">+ {{ title }}</button>{% endfor %}
+      </div>
+      {% endif %}
+      <label class="tier {{ 'has-error' if field_errors.get('fixed') or field_errors.get('tiers') }}">
+        <span class="visually-hidden">Events that can never move</span>
+        <textarea name="fixed_keywords" id="fixed-keywords" rows="2" placeholder="e.g. practice, exam, class">{{ form.keywords.fixed }}</textarea>
+        {% for m in field_errors.get("fixed", []) + field_errors.get("tiers", []) %}<span class="field-error">{{ m }}</span>{% endfor %}
+      </label>
+      {# Kept as they are; the settings page has these. #}
+      <input type="hidden" name="protected_keywords" value="{{ form.keywords.protected }}">
+      <input type="hidden" name="flexible_keywords" value="{{ form.keywords.flexible }}">
+      <input type="hidden" name="default_tier" value="{{ form.default_tier }}">
+      <p class="settings-help">Everything else is Protected: never booked over, with a buffer around it. In Settings
+        you can mark events Flexible (gym, study blocks) so Fixture may suggest moving them when you're fully booked.</p>
+    </section>
+
+    <section class="card settings-card">
+      <header class="card-head"><h2><span class="step">3</span>Draft replies for you?</h2></header>
+      {% if can_draft %}
+      <label class="check-row">
+        <input type="checkbox" name="auto_draft" value="on" {% if auto_on %}checked{% endif %}>
+        <span><strong>Put a checked reply in my Gmail drafts</strong> for each new email that needs one. Fixture never
+          sends email: you review and send every reply yourself. Only email that arrives from now on.</span>
+      </label>
+      {% else %}
+      <p class="settings-help">You didn't allow Gmail drafts, so Fixture stays read-only: it labels your email,
+        follows your scheduling threads, and "Draft reply" gives you a checked reply to copy. You can allow drafts
+        later from the dashboard.</p>
+      {% endif %}
+    </section>
+
+    <div class="settings-actions">
+      <button type="submit" class="btn-primary">Save and start</button>
+      <span class="muted small">You can change all of this any time in Settings.</span>
+    </div>
+  </form>
+  {% endif %}
+</main>
+
+<script>
+  // "+ Soccer Practice": add a suggested title to the keywords box (once).
+  const keywords = document.getElementById("fixed-keywords");
+  document.querySelectorAll(".suggestions [data-keyword]").forEach((chip) => {
+    chip.addEventListener("click", () => {
+      const words = keywords.value.split(/[,\n]/).map((w) => w.trim()).filter(Boolean);
+      const word = chip.dataset.keyword;
+      if (!words.some((w) => w.toLowerCase() === word.toLowerCase())) words.push(word);
+      keywords.value = words.join(", ");
+      chip.disabled = true;
+    });
+  });
+</script>
+{% endblock %}

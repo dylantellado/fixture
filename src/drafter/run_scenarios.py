@@ -195,7 +195,7 @@ def report(results: list[dict]) -> str:
         "",
         "Unless a scenario says otherwise: it is Mon Nov 9, 2026, 10:00 AM in New York, the user is Sam Rivera "
         "(America/New_York), and the calendar is a typical student week (classes, lab, section) checked for 14 "
-        "days, with the default rules (8 AM-8 PM every day, 24 h notice, 15 min buffer, 30 min meetings).",
+        "days, with the default rules (9 AM-6 PM Monday to Friday, 24 h notice, 15 min buffer, 30 min meetings).",
         "",
         "## Summary",
         "",

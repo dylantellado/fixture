@@ -68,7 +68,7 @@ def test_form_values_show_the_rules(fake_rules_defaults):
         "event_tiers": {"fixed": ["exam", "practice"], "protected": [], "flexible": [], "default": "protected"}})
     shown = settings_form.form_values(rules)
     days = {d["key"]: d for d in shown["days"]}
-    assert days["mon"] == {"key": "mon", "name": "Monday", "on": True, "start": "08:00", "end": "20:00"}
+    assert days["mon"] == {"key": "mon", "name": "Monday", "on": True, "start": "09:00", "end": "18:00"}
     assert days["sun"]["on"] is False and days["fri"]["end"] == "00:00"
     assert shown["buffer_minutes"] == "15" and shown["min_notice_hours"] == "24"
     assert shown["keywords"]["fixed"] == "exam, practice" and shown["default_tier"] == "protected"
@@ -94,8 +94,9 @@ def test_settings_needs_sign_in(monkeypatch):
 
 def test_settings_shows_the_defaults(browser):
     page = browser.get("/settings").text
-    assert "Days and hours" in page and "Event tiers" in page and 'name="mon_start" value="08:00"' in page
-    assert "You're using Fixture's default rules (version 2.0)" in html.unescape(page)
+    assert "Days and hours" in page and "Event tiers" in page and 'name="mon_start" value="09:00"' in page
+    assert 'name="sat_on" value="1" >' in page  # weekends are off by default
+    assert "You're using Fixture's default rules (version 2.1)" in html.unescape(page)
     assert 'aria-current="page"' in page and ">Settings<" in page
 
 
@@ -225,7 +226,7 @@ def test_dismiss_takes_an_email_off_the_attention_list(dashboard):
 def test_dashboard_without_the_permission_offers_to_allow_it(dashboard, monkeypatch):
     monkeypatch.setattr(main, "current_credentials", lambda request: login(scopes=main.REQUIRED_SCOPES))
     page = dashboard.get("/").text
-    assert "Allow Gmail drafts" in page and "Not allowed yet" in page
+    assert "Allow on Google" in page and "Not allowed yet" in page
 
 
 def test_check_now_is_off_when_the_app_has_auto_drafting_off(dashboard, monkeypatch):
@@ -300,7 +301,7 @@ def test_reading_calendar_and_gmail_is_still_required(monkeypatch):
     assert response.headers["location"] == "/?error=scopes"
 
 
-def test_needs_you_lists_each_email_once_and_leaves_out_answered_and_tracked_ones():
+def test_needs_you_lists_each_thread_once_and_leaves_out_answered_and_tracked_ones():
     account = "needs-you@example.com"
     main.activity.claim(account, "closed", "t-closed")
     main.activity.finish(account, "closed", "dismissed", "dismissed", "x")
@@ -310,13 +311,47 @@ def test_needs_you_lists_each_email_once_and_leaves_out_answered_and_tracked_one
     def email(i, needs=True, **extra):
         return {"id": i, "thread_id": f"t-{i}", "sender": i, "subject": "s", "date": "Tue", "needs_response": needs,
                 "ai": {"reason": f"why {i}"}, **extra}
+
+    def thread(thread_id, last, stage, **extra):
+        return {"thread_id": thread_id, "last_message_id": last, "shown_stage": stage, "with": "Alex Kim",
+                "subject": "Coffee", "when": "2 h ago", "gmail_url": "g", **extra}
     inbox = [email("attn"), email("new"), email("fyi", needs=False), email("closed"), email("tracked"),
              email("drafted", gmail_draft_url="https://mail.google.com/x")]
-    rows = main.needs_you(account, inbox, attention, [{"thread_id": "t-tracked"}])
+    threads = [thread("t-tracked", "tracked", "waiting_on_them")]  # the tracker read it: not waiting on you
+    rows = main.needs_you(account, inbox, attention, threads)
     assert [r["id"] for r in rows] == ["attn", "new", "drafted"]
     assert rows[0]["why"] == "No free time."         # the auto-drafter's reason, once
     assert rows[1]["why"] == "why new" and rows[1]["draft_url"] is None
     assert rows[2]["draft_url"] == "https://mail.google.com/x"
+
+
+def test_threads_waiting_on_you_are_in_needs_you_with_fixtures_draft():
+    """A tracked thread at "Waiting on you" is the one thing to do: it must not read "all caught up"."""
+    account = "waiting@example.com"
+
+    def thread(thread_id, last, stage):
+        return {"thread_id": thread_id, "last_message_id": last, "shown_stage": stage, "with": "Alex Kim",
+                "subject": "Coffee before winter break?", "when": "2 h ago", "gmail_url": f"g-{thread_id}"}
+    newer = {"id": "newer", "thread_id": "t-newer", "sender": "Sam", "subject": "s", "date": "Tue",
+             "needs_response": True, "ai": {"reason": "Asks for times."}}
+    threads = [thread("t-coffee", "coffee-2", "waiting_on_me"),
+               thread("t-newer", "older", "waiting_on_them"),   # a newer email the tracker hasn't read yet
+               thread("t-replied", "replied-1", "waiting_on_me"),  # the user already answered it
+               thread("t-agreed", "agreed-1", "time_agreed")]   # Scheduling threads asks for approval
+    rows = main.needs_you(account, [newer], [], threads, {"t-coffee": "https://mail.google.com/draft"}, {"replied-1"})
+    assert [(r["id"], r["thread_id"]) for r in rows] == [("newer", "t-newer"), ("coffee-2", "t-coffee")]
+    coffee = rows[1]
+    assert coffee["sender"] == "Alex Kim" and coffee["draft_url"] == "https://mail.google.com/draft"
+    assert coffee["why"] == "Fixture's reply is waiting in your Gmail drafts."
+    main.activity.claim(account, "coffee-2", "t-coffee")
+    main.activity.finish(account, "coffee-2", "dismissed", "dismissed", "x")  # Dismiss takes it off
+    assert [r["id"] for r in main.needs_you(account, [], [], threads, {}, {"replied-1"})] == []
+
+
+def test_thread_with_is_never_the_user():
+    assert main.thread_with({"sender": "Alex Kim", "address": "alex@example.com"}, USER) == "Alex Kim"
+    assert main.thread_with({"sender": "Me", "address": USER, "sent": True, "to": "Alex Kim"}, USER) == "Alex Kim"
+    assert main.thread_with({}, USER) == "(email no longer in your inbox)"
 
 
 def test_an_answered_email_leaves_the_dashboard(dashboard, monkeypatch):

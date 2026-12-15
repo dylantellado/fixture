@@ -40,8 +40,10 @@ log = logging.getLogger("fixture.classifier")
 DEFAULT_URL = "http://localhost:8002"
 
 HEALTH_TIMEOUT = 3
-# The classifier retries Gemini on rate limits, so one call can take a while.
-CLASSIFY_TIMEOUT = 60
+# The classifier retries Gemini (src/classifier/gemini.py: 4 tries of up to 30 s each, with waits of
+# about 1, 2 and 4 s between them), so one call can take about 2 minutes. Wait longer than that, or
+# we give up while the classifier is still working and its answer is lost (a test checks this).
+CLASSIFY_TIMEOUT = 135
 # Get a new ID token this many seconds before the current one expires (they last an hour).
 TOKEN_REFRESH_MARGIN = 300
 

@@ -85,6 +85,15 @@ def test_tracking_errors_become_messages(browser, monkeypatch, code, status):
         assert response.json() == {"error": main.TRACKING_ERRORS[code], "code": code}
 
 
+def test_reviews_are_limited_per_account(browser, monkeypatch, fresh_usage_limits):
+    import usage_limits
+    monkeypatch.setitem(fresh_usage_limits.limits, "review", usage_limits.Limit(1, 99, "thread checks"))
+    monkeypatch.setattr(thread_tracking, "review", lambda *a: {"stage": "waiting_on_them"})
+    assert browser.post("/api/tracking/review", json={"thread_id": "t1"}).status_code == 200
+    response = browser.post("/api/tracking/review", json={"thread_id": "t1"})
+    assert response.status_code == 429 and response.json()["code"] == "rate_minute"  # tracking.js shows the error
+
+
 def test_every_tracking_error_has_a_message():
     codes = {"not_tracked", "tracker_down", "tracker_unavailable", "tracker_error", "google_error", "thread_gone",
              "no_permission", "review_again", "confirm_rules", "already_added", "in_progress", "changed"}
@@ -120,13 +129,34 @@ def test_the_dashboard_shows_each_threads_stage_and_what_to_approve(dashboard):
     assert thread_tracking.CHECK_REASONS["user_rules"] in page
     assert "Jordan Lee" in page and "Coffee chat" in page  # read live from Gmail, not stored
     assert page.index("dash-agreed") < page.index("dash-review") < page.index("dash-waiting")  # what needs you first
-    assert "/static/tracking.js" in page and "Allow calendar events" not in page
+    assert "/static/tracking.js" in page and "Let it add meetings you approve to your calendar." not in page
+
+
+def test_a_thread_waiting_on_you_is_in_needs_you_with_the_draft_and_who_its_with(dashboard, monkeypatch):
+    """The review that started this: "Needs you" said all caught up while a thread waited on the
+    user, the draft was hard to find, and rows named the user instead of the other person."""
+    monkeypatch.setattr(google_data, "fetch_email_headers", lambda creds, ids: {i: (
+        {"id": i, "sender": "Dylan Tellado", "address": USER, "sent": True, "to": "Alex Kim", "subject": "Re: Lunch"}
+        if i == "w-mine" else {"id": i, "sender": "Alex Kim", "address": "alex@example.com", "subject": "Coffee?"})
+        for i in ids})
+    main.tracking.save_result(USER, "dash-coffee", ["w1", "w2"], {"status": "ok", "stage": "waiting_on_me"})
+    main.tracking.save_result(USER, "dash-lunch", ["w-mine"], {"status": "ok", "stage": "waiting_on_them"})
+    main.activity.claim(USER, "w2", "dash-coffee")
+    main.activity.finish(USER, "w2", "drafted", "drafted", "Drafted a reply.")
+    page = dashboard.get("/").text
+    needs_you = page.split("<h2>Needs you</h2>")[1].split("<h2>Scheduling threads</h2>")[0]
+    assert "all caught up" not in needs_you
+    assert "Alex Kim" in needs_you and "Review draft in Gmail" in needs_you
+    assert "Fixture&#39;s reply is waiting in your Gmail drafts." in needs_you
+    threads = page.split("<h2>Scheduling threads</h2>")[1]
+    assert 'data-draft-url="https://mail.google.com/' in threads  # the panel links the draft too
+    assert '<span class="with">Alex Kim</span> · <span class="sub-inline">Re: Lunch' in threads  # not "Dylan Tellado"
 
 
 def test_without_the_calendar_permission_the_dashboard_offers_to_allow_it(dashboard, monkeypatch):
     monkeypatch.setattr(main, "current_credentials", lambda request: SimpleNamespace(scopes=[]))
     page = dashboard.get("/").text
-    assert "Allow calendar events" in page and 'href="/auth/login"' in page
+    assert "Allow on Google" in page and 'href="/auth/login"' in page
     assert "Calendar: read-only" not in page  # there's something to approve, so that shows instead
     assert "It never changes your calendar on its own." in page
 

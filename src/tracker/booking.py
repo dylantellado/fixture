@@ -16,9 +16,12 @@ An event is returned only if every check passes.
 
 event_details()    keeps only what the thread supports: attendees are participants
                    from the email headers (chosen by id), and a location, video link
-                   or phone number is kept only if it appears in the thread. Anything
-                   else is dropped with a warning; nothing is made up. The title gets
-                   a fallback if it has contact details, dates or times in it.
+                   or phone number is kept only if it appears in the thread (a location
+                   can be a place or a named service such as "Zoom"). Anything else is
+                   dropped with a warning; nothing is made up. The title is built in
+                   code: the model's purpose ("Project check-in", replaced by "Meeting"
+                   if it has contact details, dates or times) plus "with" and the
+                   attendees' header names; never the user's own name.
 build_event()      a Google Calendar events.insert body. Attendees see the title,
                    location and description, so the description holds only the video
                    link or phone number; nothing internal (no labels, reasons, notes).
@@ -179,12 +182,45 @@ def safe_title(title: str) -> str | None:
     return title
 
 
-def fallback_title(user_name: str, attendees: list[Participant]) -> str:
-    """'Sam Rivera / Jordan Lee', from header names only."""
-    names = [p.name or p.email.split("@")[0] for p in attendees[:2]]
-    if not names:
-        return f"Meeting ({user_name})" if user_name else "Meeting"
-    return " / ".join(([user_name] if user_name else []) + names)[:MAX_TITLE_CHARS]
+def _names(attendees: list[Participant]) -> list[str]:
+    return [p.name or p.email.split("@")[0] for p in attendees]
+
+
+def _who(names: list[str]) -> str:
+    """'Alex Kim', 'Alex Kim and Sam Lee', 'Alex Kim, Sam Lee and 2 others'."""
+    if len(names) <= 2:
+        return " and ".join(names)
+    rest = len(names) - 2
+    return f"{names[0]}, {names[1]} and {rest} other{'s' if rest > 1 else ''}"
+
+
+def _mentions(text: str, name: str) -> bool:
+    """Does text name this person (their full name or first name, as a whole word)?"""
+    words = [name] + ([name.split()[0]] if " " in name else [])
+    return any(re.search(rf"(?<!\w){re.escape(w)}(?!\w)", text, re.IGNORECASE) for w in words if len(w) > 1)
+
+
+def compose_title(purpose: str | None, attendees: list[Participant], user_name: str) -> str:
+    """The event's title on the user's own calendar: what it's for, then who it's with, e.g.
+    'Project check-in with Alex Kim'. The names come from the email headers, never the model,
+    and the user's own name is never in it (it's their calendar).
+
+    purpose is the model's short title (already safe_title-checked, or None). If it starts with
+    names anyway ("Sam Rivera / Jordan Lee: Analyst call"), the part before the colon is dropped.
+    """
+    names = _names(attendees)
+    if purpose and ":" in purpose:
+        before, after = purpose.split(":", 1)
+        if after.strip() and any(_mentions(before, n) for n in names + ([user_name] if user_name else [])):
+            purpose = after.strip()
+    missing = [n for n in names if not (purpose and _mentions(purpose, n))]
+    if purpose and missing:
+        title = f"{purpose} with {_who(missing)}"
+    elif purpose:
+        title = purpose
+    else:
+        title = f"Meeting with {_who(names)}" if names else "Meeting"
+    return title[:MAX_TITLE_CHARS]
 
 
 @dataclass
@@ -234,11 +270,11 @@ def event_details(answer, people: list[Participant], thread: list[dict], user_na
         else:
             warnings.append("Left out a phone number that isn't in the thread.")
 
-    title = safe_title(answer.title)
-    if title is None:
-        title = fallback_title(user_name, attendees)
+    purpose = safe_title(answer.title)
+    if purpose is None:
         warnings.append("Used a plain title: the suggested one was empty, too long, or had contact details, "
                         "dates or times in it.")
+    title = compose_title(purpose, attendees, user_name)
     return EventDetails(title, attendees, location, video_link, phone, warnings)
 
 

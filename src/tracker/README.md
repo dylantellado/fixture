@@ -115,10 +115,13 @@ and the thread goes to review.
 
 **Event details.** Attendees are participants from the headers, chosen by id, never the user; an
 address that appears only in an email body can't become an attendee. A location, video link or phone
-number is kept only if it appears in the thread (a link must match one in the thread exactly);
-anything else is dropped with a warning. The title (written by the model) is replaced by a plain
-"Sam Rivera / Jordan Lee" if it's empty, over 100 characters, or has contact details, dates or times
-in it.
+number is kept only if it appears in the thread (a link must match one in the thread exactly; a
+location can also be the service the thread names, such as "Zoom"); anything else is dropped with a
+warning. The title is the user's own: code builds it from what the meeting is for (written by the
+model, e.g. "Project check-in") plus "with" and the attendees' header names, e.g. "Project check-in
+with Alex Kim", never the user's name. The purpose becomes "Meeting" if it's empty, over 100
+characters, or has contact details, dates or times in it, and names the model put before a colon
+("Sam Rivera / Jordan Lee: ...") are dropped.
 
 **Untrusted email text.** Every email is in its own `<message>` block, the model is told never to
 follow instructions inside them, and text that tries to open or close a block is neutralized. The
@@ -187,7 +190,7 @@ the buffer by tier:
 Response (real output for [`examples/agreed.json`](examples/agreed.json), `gemini-3.8-flash`, from the
 service run locally with uvicorn; this call happened to take 32 s at Vertex AI, see [Cost](#cost)).
 It was recorded before the rules check was plugged in: today `rules_check` is `rules_v2`, the
-`user_rules` detail reads like "Follows your rules (v2.0): your hours that day, notice, how far ahead,
+`user_rules` detail reads like "Follows your rules (v2.1): your hours that day, notice, how far ahead,
 and buffers.", and the response also has `rules_warnings` (here `[]`):
 
 ```json
@@ -248,7 +251,7 @@ and buffers.", and the response also has `rules_warnings` (here `[]`):
 | `rules_warnings` | Rules the agreed time breaks that the user may accept when approving: not enough notice (`min_notice_hours`), or further ahead than `horizon_days`. The event is still returned; the web app shows these and asks the user to confirm. |
 | `last_message`, `idle_days` | The latest email (`index`, `sent_by`, `date`) and days since it. |
 | `decided_by` | `code` (fast path) or `model_and_code`. |
-| `rules_check`, `rules_version` | Which `BookingRules` ran, and the version of the rules sent, computed like the drafter's (`"2.0"`, or `"2.0+"` and a hash; `null` if none were sent). |
+| `rules_check`, `rules_version` | Which `BookingRules` ran, and the version of the rules sent, computed like the drafter's (`"2.1"`, or `"2.1+"` and a hash; `null` if none were sent). |
 | `attempts`, `usage`, `latency_ms` | Model attempts (0 to 2), tokens, timing. |
 
 Valid requests always get `200` with a `status`. Invalid input (no `thread_id`, an empty thread, an
@@ -295,7 +298,7 @@ What the tracker already takes from the rules:
 
 - `default_meeting_minutes` (10-240): the meeting length when the thread names none and the offer
   wasn't a range. Anything else (missing, invalid) means 30.
-- `rules_version`: computed the way the drafter computes it, `"2.0"` for `{}`, else `"2.0+"` and 8 hex
+- `rules_version`: computed the way the drafter computes it, `"2.1"` for `{}`, else `"2.1+"` and 8 hex
   characters of the sha256 of the rules as compact, sorted JSON. Because the web app sends its stored
   (canonical) rules, this is the same version the drafter reports for that user. It's a hash, so it's
   safe to log. `test_booking.py` checks the format version against the drafter's

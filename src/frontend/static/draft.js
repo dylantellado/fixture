@@ -4,7 +4,9 @@
 // and past emails with the sender go to the drafter, which checks every time in code), then puts
 // that checked reply into your Gmail drafts in the email's thread (POST /api/draft-reply/save)
 // and sends this tab on to the thread in Gmail, where the draft is waiting. Nothing is ever sent.
-// If the thread already has a draft, the tab just opens it. When Fixture can't draft a reply
+// If the thread already has a draft, the tab just opens it. Without the Gmail draft permission
+// (data-can-save="false", or the save is refused for it) the tab shows the checked reply with Copy
+// and "Open in Gmail" instead, so the draft is never lost. When Fixture can't draft a reply
 // (no reply needed, no free time, checks failed, no permission), the tab says why instead; for no
 // free time it lists calendar events you could move yourself. Fixture never moves an event.
 //
@@ -136,16 +138,45 @@
     }
   }
 
-  // An error from saving the draft, with a way forward when Fixture lacks the Gmail permission.
+  // An error from saving the draft (not a missing permission: that shows the reply to copy).
   function saveError(data) {
-    const extra = [];
-    if (data.code === "no_permission") {
-      const link = el("a", "btn-primary btn-small", "Allow Gmail drafts");
-      link.href = "/auth/login";
-      extra.push(link);
-    }
-    return renderMessage("Couldn't put the reply in Gmail drafts", data.error || "Something went wrong.", extra,
-      data.code === "no_permission" ? null : () => window.location.reload());
+    return renderMessage("Couldn't put the reply in Gmail drafts", data.error || "Something went wrong.", [],
+      () => window.location.reload());
+  }
+
+  // The checked reply to copy into Gmail, for users who didn't allow Gmail drafts.
+  function copyPanel(text, warnings, gmailUrl) {
+    const box = el("div", "draft-result");
+    box.append(el("strong", "", "Your checked reply"),
+      el("p", "muted", "Every time in it is free and follows your rules. Copy it, then reply in Gmail and paste it."));
+    const area = el("textarea", "draft-text");
+    area.value = text;
+    area.rows = Math.min(16, Math.max(6, text.split("\n").length + 1));
+    area.setAttribute("aria-label", "Your reply");
+    box.append(area);
+    if (warnings && warnings.length) box.append(list(warnings, "draft-warnings"));
+    const actions = el("div", "draft-actions");
+    const copy = button("Copy", "btn-primary", async () => {
+      try {
+        await navigator.clipboard.writeText(area.value);
+      } catch {
+        area.select();
+        document.execCommand("copy");  // older browsers, or no clipboard permission
+      }
+      copy.textContent = "Copied";
+    });
+    const open = el("a", "btn-ghost", "Open in Gmail");
+    open.href = gmailUrl;
+    open.target = "_blank";
+    open.rel = "noopener";
+    actions.append(copy, open);
+    box.append(actions);
+    const allow = el("p", "muted small");
+    const link = el("a", "", "Allow Gmail drafts");
+    link.href = "/auth/login";
+    allow.append(link, document.createTextNode(" and Fixture puts replies in your drafts for you."));
+    box.append(allow);
+    return box;
   }
 
   async function draftInGmail(tab) {
@@ -161,12 +192,24 @@
       return;
     }
 
-    // 2. Put it in Gmail drafts, then open the thread there.
+    // 2. Without the Gmail draft permission: show the reply to copy.
+    const showCopy = () => panel.replaceChildren(
+      copyPanel(drafted.data.draft_text, drafted.data.warnings, tab.dataset.gmailUrl));
+    if (tab.dataset.canSave !== "true") {
+      showCopy();
+      return;
+    }
+
+    // 3. Put it in Gmail drafts, then open the thread there.
     panel.replaceChildren(el("p", "muted", "Putting the reply in your Gmail drafts…"));
     const saved = await post("/api/draft-reply/save", {...ids, text: drafted.data.draft_text});
     if (saved.data.gmail_url && (saved.ok || saved.data.code === "has_draft")) {
       panel.replaceChildren(el("p", "muted", saved.ok ? "Opening your draft in Gmail…" : saved.data.error));
       window.location.replace(saved.data.gmail_url);
+      return;
+    }
+    if (saved.data.code === "no_permission") {  // the permission was removed at Google since this tab opened
+      showCopy();
       return;
     }
     panel.replaceChildren(saveError(saved.data));

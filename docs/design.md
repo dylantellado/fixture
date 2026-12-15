@@ -14,14 +14,15 @@ approved on the dashboard (no guests, no notifications).
 
 | Screen | What it's for | Picture |
 |---|---|---|
-| Sign in | Google sign-in (read Calendar and Gmail; optionally create Gmail drafts) | |
+| Sign in | Google sign-in (read Calendar and Gmail; optionally create Gmail drafts and add approved events) | |
+| Setup (`/setup`) | Shown once, at the first sign-in, before anything else: hours per weekday (defaults 9-6, Monday to Friday, in the calendar's time zone), Fixed keywords with suggestions from recurring event titles, and the auto-draft switch | |
 | Dashboard | **Needs you** (emails still waiting on your reply, already-answered ones removed, each with Draft reply / Open / Dismiss) and **Scheduling threads** (each thread's stage, with Review and "Add to my calendar" for an agreed meeting); recent emails with live labels, upcoming events and Fixture activity folded below; a loading bar and button spinners on every page | [MS1 wireframe](mockup/ms1_wireframe.png) |
-| Settings (`/settings`) | The user's rules: hours for each weekday, buffer, notice, horizon, meeting length, and Fixed / Protected / Flexible event tiers | |
-| Chat (`/chat`) | Ask about your schedule and emails, or a fake demo mailbox with no sign-in; answers cite their sources. It replaced the MS2 search page (`/search` redirects here) | [MS2 search page](mockup/search_page.png) |
-| Draft tab (`/draft/<thread>/<email>`) | Opened in a new tab by "Draft reply in Gmail": drafts a checked reply, puts it in Gmail drafts and opens the thread in Gmail, or says why it couldn't | |
-| About (`/about`) | How the pipeline works, with the live status of the API and database | [how it works](mockup/how_it_works.png) |
+| Settings (`/settings`) | The user's rules: hours for each weekday, buffer, notice, horizon, meeting length, and Fixed / Protected / Flexible event tiers; **Delete my data** (deletes everything Fixture stored and revokes its Google access) | |
+| Chat (`/chat`) | Ask about your own schedule and emails (sign-in required); answers cite their sources. It replaced the MS2 search page (`/search` redirects here); the no-sign-in demo mailboxes were removed for the product | [MS2 search page](mockup/search_page.png) |
+| Draft tab (`/draft/<thread>/<email>`) | Opened in a new tab by "Draft reply in Gmail": drafts a checked reply, puts it in Gmail drafts and opens the thread in Gmail (without the drafts permission: the text with Copy and Open in Gmail), or says why it couldn't | |
+| About (`/about`), Privacy (`/privacy`) | No sign-in: what Fixture does step by step, what it never does, and what it stores | [how it works (MS2)](mockup/how_it_works.png) |
 
-**Main user flow:** sign in → set your rules on Settings → turn on Gmail drafts → new scheduling
+**Main user flow:** sign in → set your hours, Fixed events and Gmail drafts on the one-time setup page → new scheduling
 emails get a checked reply waiting in Gmail drafts (or show up under "Needs you" with
 the reason) → you review and send it yourself from Gmail → when both sides agree on a time, the
 thread shows "time agreed" → you review the event and click "Add to my calendar".
@@ -53,8 +54,7 @@ flowchart LR
     frontend --> drafter
     frontend --> tracker
     frontend --> chat
-    chat -->|demo search| api
-    frontend --> api
+    chat -->|demo search, not used by the web app| api
     frontend --- db
     drafter --> classifier
     api --> chroma
@@ -67,7 +67,7 @@ flowchart LR
 
 | Component | Job | Owner |
 |---|---|---|
-| `frontend` | The only part that holds Google credentials. Signs users in, reads their mail and calendar, stores rules and logins (encrypted), runs the background check (auto-drafts and thread tracking), writes Gmail drafts, and adds meetings the user approved. | Dylan |
+| `frontend` | The only part that holds Google credentials. Signs users in, reads their mail and calendar, stores rules and logins (encrypted), runs the background check (auto-drafts and thread tracking; only for accounts that finished setup), writes Gmail drafts, and adds meetings the user approved. Limits each account's Gemini-backed clicks (chat, Draft reply, review) per minute and per day, and deletes everything it stored on "Delete my data". | Dylan |
 | `classifier` | Labels one email in its thread: label, `needs_response`, one-line reason. Runs in GKE with the rest (MS5); its image changes only through the ML gate. The MS3 Cloud Run service still exists. | Dylan |
 | `drafter` | Drafts a reply to one email. Code computes the free times from the calendar and rules; Gemini writes the text; code checks it. It owns the rules format and stores nothing. | Dylan |
 | `tracker` | Says where each scheduling thread stands (waiting on you, waiting on them, time agreed, ...) and, when both sides agreed, returns an event checked against the user's full rules. Holds no Google credentials. | Dylan |
@@ -110,9 +110,10 @@ flowchart LR
 ### The chat: tools and the grounding check
 
 The chat service (`src/chat`) applies the same rule to questions. Gemini may call tools, but only
-the ones the mode allows: in demo mode `search_emails` over one fake mailbox (through the api's
-`POST /search`); for a signed-in user also `list_events`, `find_free_times` and
-`scheduling_threads`, all over data the web app sends with the request. The tools are plain code:
+the ones the mode allows. The web app uses account mode only: `search_emails` over the signed-in
+user's recent emails, `list_events`, `find_free_times` and `scheduling_threads`, all over data the
+web app sends with the request (the service's demo mode, `search_emails` over one fake mailbox
+through the api's `POST /search`, is no longer offered in the web app). The tools are plain code:
 free times come from identical copies of the drafter's rules code, so the chat never calls a time
 free that the drafter wouldn't offer, and every date and time in a tool result is written by code.
 At most 4 tool rounds per question. Before a reply goes back, a **grounding check** in code finds
@@ -148,12 +149,11 @@ flowchart LR
     end
 
     visitor -->|https| lb --> fe
-    fe --> api
     fe --> chat
     fe --> cls
     fe --> dr
     fe --> tr
-    chat -->|demo search| api
+    chat -->|demo search, not used by the web app| api
     dr --> cls
     api --> chroma
     job --> chroma
@@ -167,7 +167,7 @@ flowchart LR
 | Kubernetes object | What it does |
 |---|---|
 | Deployment + Service per service | Readiness and liveness probes on `/health` (ChromaDB: its heartbeat), CPU and memory requests and limits |
-| HorizontalPodAutoscaler (api, chat) | 1 to 3 replicas at 70% CPU: the showcase's demo chat goes through both |
+| HorizontalPodAutoscaler (api, chat) | 1 to 3 replicas at 70% CPU (set up for the MS5 showcase's public demo chat, which the web app no longer offers) |
 | PersistentVolumeClaim (chromadb, frontend) | ChromaDB's index and the web app's SQLite database survive restarts. One replica each (a disk attaches to one node) |
 | ConfigMap `fixture-config` | Every non-secret setting (model names, service URLs, redirect URI) |
 | Secrets `fixture-web-secrets`, `fixture-oauth-client` | Created from local files by `deploy/setup_cluster.sh`; only their names are in git |
@@ -211,7 +211,7 @@ flowchart TB
     src --> ingest[ingest<br/>validate and dedup] --> raw[(data/raw/threads.jsonl)]
     raw --> pre[preprocess<br/>clean, anonymize, one row per message] --> proc[(data/processed/messages.jsonl)]
     proc --> rag[rag<br/>chunk and embed with Vertex AI] --> chroma[(ChromaDB<br/>one collection per user)]
-    chroma --> api[api<br/>POST /search, one user only] --> chatpage[chat, demo mode<br/>search_emails tool]
+    chroma --> api[api<br/>POST /search, one user only] --> chatpage[chat service, demo mode<br/>search_emails tool; not used by the web app]
 ```
 
 **Live email** (a signed-in user's real Gmail and Calendar; nothing here is stored except labels,
@@ -289,8 +289,10 @@ http://localhost:8003/docs). Full request and response shapes: the README's
 | tracker | `POST /track` | thread, busy times (with titles), user, rules | stage, next step, checked event when a time was agreed |
 | chat | `GET /health` | | status, model |
 | chat | `POST /chat` | mode, conversation, now, user; demo: a mailbox; account: events, rules, threads, recent emails | `reply`, `sources` (from tool results only), `tools_used`, `grounded` |
-| frontend | `GET /`, `/settings`, `/chat`, `/about`, `/draft/<thread>/<email>` | | HTML pages (`/search` redirects to `/chat`) |
-| frontend | `POST /api/draft-reply` | `message_id`, `thread_id` | the drafter's answer as JSON (sign-in required) |
+| frontend | `GET /`, `/setup`, `/settings`, `/chat`, `/about`, `/privacy`, `/draft/<thread>/<email>` | | HTML pages (`/search` redirects to `/chat`; until setup is done, `/` and `/settings` redirect to `/setup`) |
+| frontend | `POST /setup` | hours, Fixed keywords, auto-draft switch | saves the rules (checked by the drafter) and marks setup done |
+| frontend | `POST /settings/delete-account` | `confirm=delete` | deletes everything stored for the account, revokes Google access, signs out |
+| frontend | `POST /api/draft-reply` | `message_id`, `thread_id` | the drafter's answer as JSON (sign-in required; per-account limits, `429` over them) |
 | frontend | `POST /api/draft-reply/save` | `message_id`, `thread_id`, `text` | puts the panel's reply into Gmail drafts in the thread; never a second draft (sign-in and the drafts permission required) |
 | frontend | review and approve routes for tracked threads | thread id | the event to review; approving adds it to the calendar (sign-in required) |
 

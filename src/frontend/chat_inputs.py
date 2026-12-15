@@ -1,12 +1,9 @@
 """Build the chat service's request (README.md, Data contract → Chat), and shape its answer for the browser.
 
-Two modes:
-  demo     anyone, no sign-in. One fake demo mailbox from the api's GET /users
-           (the first, unless the browser picked one). The chat service searches
-           it through the api itself, so schedule and emails are null.
-  account  the signed-in user. Everything is read here, read-only, for this one
-           request, as draft_inputs.py and track_inputs.py do for the drafter and
-           the tracker:
+The web app asks the chat service in its "account" mode only: about the signed-in user.
+(The chat service also has a "demo" mode over fictional mailboxes; the web app no longer
+offers it.) Everything is read here, read-only, for this one request, as draft_inputs.py
+and track_inputs.py do for the drafter and the tracker:
              schedule.events     busy events with titles for the user's booking
                                  horizon (their rules, else the drafter's default),
                                  across the checked calendars, plus free/busy time
@@ -19,7 +16,7 @@ Two modes:
                                  snippet, no bodies), with the cached label if any
 
 Nothing here is stored, and nothing is written to Google. Logs (in main.py) hold
-the mode, counts, statuses and timing only: never message text, email text,
+counts, statuses and timing only: never message text, email text,
 subjects, names, addresses or event titles.
 """
 
@@ -28,7 +25,6 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from googleapiclient.errors import HttpError
 
-import api_client
 import draft_inputs
 import google_data
 import thread_tracking
@@ -39,18 +35,8 @@ from tracking_store import TrackingStore
 MAX_MESSAGES = 20  # the contract's limit: only the newest are sent
 MAX_EMAILS = 50
 MAX_THREADS = 50
-# The demo mailboxes are fictional students on US Eastern time (docs/data/corpus_notes.md).
-DEMO_TIMEZONE = "America/New_York"
 # Stages the chat can talk about; "not_scheduling" threads aren't scheduling threads.
 SKIPPED_STAGES = {None, "not_scheduling"}
-
-
-class NoMailboxes(Exception):
-    """The api answered, but no demo mailbox is indexed yet."""
-
-
-class UnknownMailbox(Exception):
-    """The browser asked for a demo mailbox the api doesn't list."""
 
 
 def now_in(timezone_name: str) -> str:
@@ -65,33 +51,6 @@ def now_in(timezone_name: str) -> str:
 def recent_messages(messages: list[dict]) -> list[dict]:
     """The newest MAX_MESSAGES messages, as {"role", "content"} only."""
     return [{"role": m["role"], "content": m["content"]} for m in messages[-MAX_MESSAGES:]]
-
-
-# --- Demo mode -------------------------------------------------------------------------------
-
-
-def demo_payload(messages: list[dict], mailbox: str | None) -> dict:
-    """The request for a demo mailbox (the first one if mailbox is None).
-
-    Raises api_client.ApiUnavailable / ApiError (GET /users failed), NoMailboxes or UnknownMailbox.
-    """
-    users = api_client.list_users()
-    if not users:
-        raise NoMailboxes()
-    chosen = next((u for u in users if u["user_id"] == mailbox), None) if mailbox else users[0]
-    if chosen is None:
-        raise UnknownMailbox()
-    return {
-        "mode": "demo",
-        "messages": recent_messages(messages),
-        "now": now_in(DEMO_TIMEZONE),
-        # The api lists names, not addresses; this placeholder is fake, like the mailbox.
-        "user": {"name": chosen.get("name") or chosen["user_id"], "email": f"{chosen['user_id']}@demo.example",
-                 "timezone": DEMO_TIMEZONE},
-        "mailbox": chosen["user_id"],
-        "schedule": None,
-        "emails": None,
-    }
 
 
 # --- Account mode ----------------------------------------------------------------------------
@@ -190,11 +149,11 @@ GMAIL_THREAD_URL = "https://mail.google.com/mail/u/0/#all/{}"
 SOURCE_KINDS = {"email", "event", "free_time", "thread"}
 
 
-def shown_answer(answer: dict, mode: str) -> dict:
+def shown_answer(answer: dict) -> dict:
     """The chat service's answer with only the fields the page uses.
 
-    In account mode, email and thread sources get a Gmail link (only for a plain
-    Gmail thread id, so a link can't point anywhere else).
+    Email and thread sources get a Gmail link (only for a plain Gmail thread id,
+    so a link can't point anywhere else).
     """
     sources = []
     for s in answer.get("sources") or []:
@@ -203,7 +162,7 @@ def shown_answer(answer: dict, mode: str) -> dict:
         source = {"kind": s.get("kind") if s.get("kind") in SOURCE_KINDS else "email",
                   "title": str(s.get("title") or ""), "detail": str(s.get("detail") or "")}
         thread_id = str(s.get("thread_id") or "")
-        if mode == "account" and source["kind"] in ("email", "thread") and thread_id and \
+        if source["kind"] in ("email", "thread") and thread_id and \
                 thread_id.replace("-", "").replace("_", "").isalnum() and len(thread_id) <= 64:
             source["url"] = GMAIL_THREAD_URL.format(thread_id)
         sources.append(source)

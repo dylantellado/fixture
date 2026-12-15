@@ -24,16 +24,16 @@ import drafter_client  # noqa: E402
 
 # What the drafter's GET /rules/defaults returns (src/drafter/main.py), so no test calls a real drafter.
 FAKE_RULES_DEFAULTS = {
-    "rules_version": "2.0",
+    "rules_version": "2.1",
     "rules": {
-        "version": "2.0",
-        "weekly_hours": {day: {"start": "08:00", "end": "20:00"} for day in
-                         ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]},
+        "version": "2.1",
+        "weekly_hours": {**{day: {"start": "09:00", "end": "18:00"} for day in ["mon", "tue", "wed", "thu", "fri"]},
+                         "sat": None, "sun": None},
         "buffer_minutes": 15, "min_notice_hours": 24, "horizon_days": 14, "default_meeting_minutes": 30,
         "slot_step_minutes": 30,
         "event_tiers": {"fixed": [], "protected": [], "flexible": [], "default": "protected"},
     },
-    "description": "8:00 AM-8:00 PM every day, 24 h notice, 15 min buffer around busy events, up to 14 days ahead",
+    "description": "Mon-Fri 9:00 AM-6:00 PM, 24 h notice, 15 min buffer around busy events, up to 14 days ahead",
     "limits": {
         "buffer_minutes": {"min": 0, "max": 180, "unit": "minutes", "label": "Buffer between meetings"},
         "min_notice_hours": {"min": 0, "max": 336, "unit": "hours", "label": "Minimum notice"},
@@ -54,13 +54,23 @@ def fake_rules_defaults(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def fresh_demo_limits(monkeypatch, tmp_path):
-    """Each test starts with no demo questions counted (demo_limits.py), so tests can't limit each other."""
-    import demo_limits
+def fresh_usage_limits(monkeypatch):
+    """Each test starts with nothing counted (usage_limits.py), so tests can't limit each other."""
     import main
-    limiter = demo_limits.DemoLimiter(tmp_path / "demo_limits.db", demo_limits.Limits())
-    monkeypatch.setattr(main, "demo_limiter", limiter)
+    import usage_limits
+    limiter = usage_limits.UsageLimiter()
+    monkeypatch.setattr(main, "limiter", limiter)
     return limiter
+
+
+@pytest.fixture(autouse=True)
+def set_up_users(monkeypatch):
+    """Signed-in test users have finished first-run setup, so pages don't send them to /setup.
+    Returns the real check; test_setup.py puts it back to test setup itself."""
+    import main
+    real = main.user_settings.setup_done
+    monkeypatch.setattr(main.user_settings, "setup_done", lambda email: True)
+    return real
 
 
 @pytest.fixture(autouse=True)

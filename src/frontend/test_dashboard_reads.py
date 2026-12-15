@@ -96,6 +96,20 @@ def test_emails_keep_gmails_newest_first_order(fake_build):
     assert gmail.most_at_once > 1  # read in parallel, not one after another
 
 
+def test_emails_are_ordered_by_when_gmail_received_them(fake_build):
+    """Gmail's list isn't strictly in time order; the dashboard is."""
+    gmail = fake_build["gmail"] = FakeGmail(["late", "early", "middle"])
+    received = {"late": "1764000300000", "early": "1764000100000", "middle": "1764000200000"}
+    original_get = gmail.get
+
+    def get(userId, id, **kwargs):
+        message = original_get(userId, id, **kwargs).result
+        return Call({**message, "internalDate": received[id]})
+
+    gmail.get = get
+    assert [e["id"] for e in google_data.fetch_emails("creds")] == ["late", "middle", "early"]
+
+
 def test_an_unreadable_email_still_shows_the_gmail_error(fake_build):
     fake_build["gmail"] = FakeGmail(["m1", "m2"], broken={"m2"})
     with pytest.raises(HttpError):
@@ -104,7 +118,7 @@ def test_an_unreadable_email_still_shows_the_gmail_error(fake_build):
 
 def test_events_merge_calendars_in_time_order_and_skip_unreadable_ones(fake_build):
     calendars = [
-        {"id": "primary", "primary": True, "selected": True},
+        {"id": "primary", "primary": True, "selected": True, "timeZone": "America/New_York"},
         {"id": "club", "summary": "Club", "selected": True},
         {"id": "team", "summary": "Team", "selected": True},  # can't be read
         {"id": "busy", "summary": "Busy only", "selected": True, "accessRole": "freeBusyReader"},
@@ -117,6 +131,7 @@ def test_events_merge_calendars_in_time_order_and_skip_unreadable_ones(fake_buil
     assert [e["title"] for e in result["items"]] == ["meeting", "lecture"]
     assert [c["name"] for c in result["calendars"]] == ["Primary", "Club"]
     assert result["skipped"] == ["Team", "Busy only"]
+    assert result["timezone"] == "America/New_York"  # the primary calendar's, for the email dates
 
 
 # conftest.py fakes replied_to for every test; this is the real one, kept at import time.

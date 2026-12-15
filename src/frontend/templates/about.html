@@ -7,80 +7,73 @@
   <section class="page-head">
     <div>
       <h1>How Fixture works</h1>
-      <p class="muted">Fixture will handle the back-and-forth of scheduling emails for you, without ever breaking a rule you've set. First, it needs a memory of your past scheduling threads. That's what this milestone builds: a private, searchable index of each person's emails.</p>
+      <p class="muted">Fixture handles the back-and-forth of scheduling emails for students who are recruiting or
+        networking: it drafts replies that only offer times you're free, follows each thread, and adds the meeting once
+        you approve it. It never breaks a rule you've set, and you send every email yourself.</p>
     </div>
   </section>
 
   <section class="card section">
-    <h2>From inbox to answer</h2>
+    <h2>From inbox to meeting</h2>
     <ol class="steps">
       <li>
         <span class="step-num">1</span>
-        <div><strong>Ingest</strong><p>Checks the generated email threads and removes duplicates.</p></div>
+        <div><strong>Set your rules</strong><p>Sign in with Google, then tell Fixture your days and hours and which
+          events can never move. Change them any time in Settings.</p></div>
       </li>
       <li>
         <span class="step-num">2</span>
-        <div><strong>Preprocess</strong><p>Turns each thread into clean messages and replaces email addresses and phone numbers with placeholders. Every message keeps a scheduling label, like Proposed times or Reschedule.</p></div>
+        <div><strong>Label your email</strong><p>Each new email gets a label (a new request, proposed times, a
+          reschedule...) and a note when it needs a reply from you.</p></div>
       </li>
       <li>
         <span class="step-num">3</span>
-        <div><strong>Index</strong><p>Turns each message (with a line of the email it replies to) and each whole thread into an embedding with Vertex AI (gemini-embedding-001), and stores them in that person's own ChromaDB collection.</p></div>
+        <div><strong>Draft a checked reply</strong><p>Fixture writes a reply that only offers free times that follow
+          your rules. Code checks every date and time in it; a reply that fails a check is never shown. It waits in your
+          Gmail drafts for you to send.</p></div>
       </li>
       <li>
         <span class="step-num">4</span>
-        <div><strong>API</strong><p>Searches one person's collection per request and returns the closest messages, best first. A message in a thread that matches the question moves up.</p></div>
+        <div><strong>Follow the thread</strong><p>The dashboard shows where each scheduling thread stands: waiting on
+          you, waiting on them, stalled, or a time agreed.</p></div>
       </li>
       <li>
         <span class="step-num">5</span>
-        <div><strong>This app</strong><p>Lets you pick a demo mailbox and ask about it on the <a href="/chat">Chat</a> page, which searches it and cites the emails.</p></div>
+        <div><strong>Add it when you approve</strong><p>When both sides agree, you review the event and click "Add to my
+          calendar". Fixture checks your calendar once more first, and never invites or notifies anyone.</p></div>
       </li>
     </ol>
-    <p class="muted small">All five run as separate Docker containers, started in order with one command: <code>docker compose up</code>.</p>
+    <p class="muted small">Ask about your schedule in plain words on the <a href="/chat">Chat</a> page: "When am I free
+      for 30 minutes this week?"</p>
   </section>
 
   <div class="grid">
     <section class="card section">
-      <h2>Private by design</h2>
+      <h2>What Fixture never does</h2>
       <ul class="checks">
-        <li><strong>One collection per person.</strong> A search opens exactly one mailbox's collection, so it can't return someone else's email, even when two people write to the same contact.</li>
-        <li><strong>The app chooses the mailbox.</strong> Which mailbox to search always comes from the app, never from an AI model or from text inside an email.</li>
-        <li><strong>Anonymized demo data.</strong> In the demo mailboxes, addresses and phone numbers are replaced before indexing.</li>
-        <li><strong>Your account: read, draft, never send.</strong> Fixture reads your 20 most recent emails and your next events. To label an email or draft a reply, that thread (and, for a draft, your free/busy times) goes to Gemini in Fixture's own Google Cloud project. Fixture keeps only ids, labels, stages and agreed times, never the text, and deletes its labels when you sign out.</li>
-        <li><strong>Nothing happens without you.</strong> Replies go to your Gmail drafts for you to review and send. A meeting is added to your calendar only after you approve it, with no guests and no notifications.</li>
+        <li><strong>Send email.</strong> It only writes drafts, and never changes or deletes a draft you edited.</li>
+        <li><strong>Book over your calendar.</strong> A busy time is never offered, whatever your settings: that rule
+          is in code, not a setting.</li>
+        <li><strong>Change your calendar on its own.</strong> It adds a meeting only after you click "Add to my
+          calendar", with no guests and no notifications, and never moves or deletes your events.</li>
       </ul>
     </section>
 
     <section class="card section">
-      <h2>System status</h2>
-      <p class="status-line">
-        <span class="status {{ 'status-ok' if status.api_ok and not status.error else 'status-error' }}">
-          <span class="dot"></span>
-          {% if not status.api_ok %}API unreachable{% elif status.error %}Database unreachable{% else %}API and database up{% endif %}
-        </span>
-      </p>
-      {% if not status.api_ok %}
-      <p class="muted small">The Fixture API isn't answering. Check that the api service is running.</p>
-      {% elif status.error %}
-      <p class="muted small">{{ status.error }}</p>
-      {% elif not status.users %}
-      <p class="muted small">No mailboxes are indexed yet. Run the rag job to index the emails.</p>
-      {% else %}
-      <table class="status-table">
-        <thead><tr><th>Mailbox</th><th>ID</th><th>Indexed</th></tr></thead>
-        <tbody>
-          {% for u in status.users %}
-          <tr>
-            <td><a href="/chat?mode=demo&amp;mailbox={{ u.user_id }}">{{ u.name or u.user_id }}</a></td>
-            <td><code>{{ u.user_id }}</code></td>
-            <td>{{ u.indexed }}</td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-      {% endif %}
+      <h2>Your data</h2>
+      <ul class="checks">
+        <li><strong>Read to help you, not kept.</strong> To label an email or draft a reply, that thread (and, for a
+          draft, your free/busy times) goes to Google's Gemini in Fixture's own Google Cloud project. It isn't used to
+          train models, and Fixture never saves or logs the text.</li>
+        <li><strong>Only what it needs.</strong> Fixture keeps your encrypted Google sign-in, your rules, and ids, labels
+          and stages for the emails and threads it handled.</li>
+        <li><strong>Gone when you say so.</strong> "Delete my data" in Settings deletes all of it and removes Fixture's
+          access to your Google account.</li>
+      </ul>
+      <p class="muted small">Details: <a href="/privacy">Privacy</a>.</p>
     </section>
   </div>
 
-  <p class="footnote">All people, companies, and emails in the demo data are fictional. Harvard AC215 project by Dylan Tellado and Will Sherwood. <a href="/privacy">Privacy</a></p>
+  <p class="footnote">Harvard AC215 project by Dylan Tellado and Will Sherwood. <a href="/privacy">Privacy</a></p>
 </main>
 {% endblock %}

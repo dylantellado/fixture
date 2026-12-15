@@ -81,7 +81,7 @@ def test_successful_draft_logs_counts_only(caplog):
     assert line["status"] == "drafted" and line["label"] == "new_request" and line["offered_count"] == 2
     assert line["checks_passed"] == 7 and line["checks_failed"] == 0 and line["attempts"] == 1
     assert line["input_tokens"] == 1000 and line["embedding_tokens"] > 0 and line["context_used"] == 1
-    assert line["model"] == "gemini-test" and line["rules_version"].startswith("2.0+") and line["rules_custom"] and line["severity"] == "INFO"
+    assert line["model"] == "gemini-test" and line["rules_version"].startswith("2.1+") and line["rules_custom"] and line["severity"] == "INFO"
 
 
 def test_failed_checks_log_names_not_details(caplog):

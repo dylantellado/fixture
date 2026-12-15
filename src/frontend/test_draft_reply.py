@@ -2,6 +2,7 @@
 cached label), the /api/draft-reply route and the dashboard button. Google and the
 drafter are never called: every test uses fakes and made-up emails."""
 
+import html
 import json
 import logging
 import os
@@ -18,11 +19,13 @@ from google.oauth2.credentials import Credentials
 from googleapiclient.errors import HttpError
 from itsdangerous import TimestampSigner
 
+import auto_drafts
 import classifier_client
 import draft_inputs
 import drafter_client
 import google_data
 import main
+import usage_limits
 
 USER = "draft.user@example.com"
 
@@ -403,8 +406,8 @@ def test_drafts_are_not_stored_or_logged(google, browser, caplog, monkeypatch):
     with sqlite3.connect(main.DATA_DIR / "fixture.db") as db:  # ...and the database doesn't
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")]
         # Fixture's own tables: none can hold a draft (auto_drafts keeps ids, statuses and a fingerprint;
-        # demo_usage only the demo chat's daily counts).
-        assert sorted(tables) == ["auto_draft", "auto_drafts", "classifications", "demo_usage", "tracked_threads",
+        # setup_done only when the user finished first-run setup).
+        assert sorted(tables) == ["auto_draft", "auto_drafts", "classifications", "setup_done", "tracked_threads",
                                   "user_rules", "users"]
         for table in tables:
             assert marker not in json.dumps(db.execute(f"SELECT * FROM {table}").fetchall(), default=str)
@@ -449,6 +452,32 @@ def test_draft_tab_page_runs_the_draft_script(browser):
     page = browser.get("/draft/thread1/m1").text
     assert 'class="draft-tab" data-message-id="m1" data-thread-id="thread1"' in page
     assert "/static/draft.js" in page and "Drafting your reply" in page
+
+
+@pytest.mark.parametrize("scopes, can_save", [(main.REQUIRED_SCOPES, "false"),
+                                              ([*main.REQUIRED_SCOPES, auto_drafts.DRAFT_SCOPE], "true")])
+def test_draft_tab_knows_whether_it_can_save_to_gmail(browser, monkeypatch, scopes, can_save):
+    """Without the Gmail draft permission the tab shows the checked reply to copy, instead of failing to save it."""
+    monkeypatch.setattr(main, "current_credentials", lambda request: Credentials(token="fake", scopes=list(scopes)))
+    page = browser.get("/draft/thread1/m1").text
+    assert f'data-can-save="{can_save}"' in page
+    assert f'data-gmail-url="https://mail.google.com/mail/?authuser={USER}#all/thread1"' in page
+    assert ("You'll copy it into Gmail" in html.unescape(page)) is (can_save == "false")
+
+
+def test_draft_script_offers_the_reply_to_copy_without_the_permission():
+    script = (main.APP_DIR / "static" / "draft.js").read_text()
+    assert 'tab.dataset.canSave !== "true"' in script  # known before saving
+    assert 'saved.data.code === "no_permission"' in script  # or found out when saving
+    assert "navigator.clipboard.writeText" in script
+
+
+def test_drafting_is_limited_per_account(google, browser, monkeypatch, fresh_usage_limits):
+    monkeypatch.setitem(fresh_usage_limits.limits, "draft", usage_limits.Limit(per_minute=1, per_day=99, noun="drafts"))
+    assert browser.post("/api/draft-reply", json={"message_id": "m3", "thread_id": "thread-1"}).status_code == 200
+    response = browser.post("/api/draft-reply", json={"message_id": "m3", "thread_id": "thread-1"})
+    assert response.status_code == 429 and response.json()["code"] == "rate_minute"
+    assert "1 drafts a minute" in response.json()["error"] and int(response.headers["Retry-After"]) > 0
 
 
 def test_draft_script_never_uses_inner_html():

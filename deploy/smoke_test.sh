@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
-# Check the deployed app from the outside, the way a showcase visitor uses it: no sign-in, demo
-# mode only. Saves every request and its (shortened) answer to docs/evidence/ms5/smoke_test.log.
+# Check the deployed app from the outside, the way someone sees it before signing in: the sign-in,
+# About and Privacy pages, the health check, and that the chat needs sign-in. Calls no model.
+# Saves every request and its (shortened) answer to docs/evidence/ms5/smoke_test.log.
 #
 # Usage: deploy/smoke_test.sh https://<host>
-#
-# The last check asks the demo chat one question, so it calls Gemini once (about a cent).
 set -euo pipefail
 url="${1:?usage: deploy/smoke_test.sh https://<host>}"
 url="${url%/}"
@@ -32,12 +31,15 @@ check() {  # check NAME EXPECTED_TEXT CURL_ARGS...
 
 echo "# Smoke test of $url, $(date -u +%Y-%m-%dT%H:%M:%SZ)" | tee -a "$log"
 check "web app health" '"ok"' "$url/health"
-check "about page: api and ChromaDB reachable" "API and database up" "$url/about"
-check "chat page lists the demo mailboxes (no sign-in)" "user_01" "$url/chat"
-check "sign-in page" "Sign in" "$url/"
-check "demo chat answers a question (calls Gemini once)" '"reply"' \
-  -X POST "$url/api/chat" -H 'Content-Type: application/json' \
-  --data '{"mode": "demo", "mailbox": "user_01", "messages": [{"role": "user", "content": "Who wants to reschedule?"}]}'
+check "sign-in page" "Sign in with Google" "$url/"
+check "about page" "How Fixture works" "$url/about"
+check "privacy page (Google's consent screen links to it)" "Limited Use" "$url/privacy"
+# The chat is for signed-in users: signed out, it sends the browser to the sign-in page.
+chat_status="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "$url/chat" || echo 000)"
+case "$chat_status" in
+  303) echo "PASS chat needs sign-in (HTTP $chat_status)" | tee -a "$log" ;;
+  *) echo "FAIL chat should send signed-out visitors to sign in (HTTP $chat_status)" | tee -a "$log"; failed=1 ;;
+esac
 # Plain http must redirect to https (Google sign-in needs https).
 http_status="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "http://${url#https://}/health" || echo 000)"
 case "$http_status" in
