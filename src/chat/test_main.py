@@ -100,6 +100,8 @@ def test_gemini_down_is_503(use, error):
     use(error)
     response = client.post("/chat", json=account_request())
     assert response.status_code == 503 and "chat model" in response.json()["detail"]
+    # Only a rate limit says when to try again, so the web app can show "busy" instead of "down".
+    assert ("retry-after" in response.headers) == (error.kind == "rate_limited")
 
 
 def test_the_api_down_is_503_in_demo_mode(use):

@@ -281,6 +281,7 @@ Every problem is listed, each with the field it belongs to and a message written
 | `rules.py`, `rules/default_rules.json` | The rules format (version 2), defaults, validation with messages for people, versions. |
 | `tiers.py` | Event tiers: which busy time gets a buffer, and which events to suggest moving when nothing is free. |
 | `slots.py` | `check_time`, free slots and windows, candidates, meeting length, formatting. UTC math; DST-safe. |
+| `meals.py` | Meal invitations: an email about breakfast, brunch, lunch or dinner only gets times in that meal's window (dinner 5:30-9 PM), intersected with the user's own hours, and a meal-sized default length (dinner 90 min). Never widens the rules; if no day overlaps, the usual hours are used and the draft warns. |
 | `context.py`, `embeddings.py` | Ranking past emails with Vertex AI embeddings. |
 | `draft.py`, `gemini.py` | The prompt, the Gemini call (retries on rate limits), parsing the answer. |
 | `checker.py`, `mentions.py` | The checks, and the date/time scanner they use. |

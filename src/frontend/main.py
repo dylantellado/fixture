@@ -260,6 +260,8 @@ def home(request: Request):
         # Label each email with Gemini (cached), or fall back to keywords if the classifier is down.
         inbox["labels"] = live_labels.label_emails(creds, inbox["items"], label_cache, request.session["email"])
 
+    auto = auto_draft_summary(creds, request.session["email"], inbox["items"])
+    tracked = tracking_summary(creds, request.session["email"], inbox["items"])
     return templates.TemplateResponse(
         request,
         "dashboard.html",
@@ -268,16 +270,47 @@ def home(request: Request):
             "user": store.load_profile(request.session["email"]),
             "calendar": calendar,
             "inbox": inbox,
-            "auto": auto_draft_summary(creds, request.session["email"], inbox["items"]),
-            "tracking": tracking_summary(creds, request.session["email"], inbox["items"]),
+            "auto": auto,
+            "tracking": tracked,
+            "needs_you": needs_you(request.session["email"], inbox["items"], auto["attention"], tracked["threads"]),
             "notice": NOTICES.get(request.query_params.get("notice", "")),
         },
     )
 
 
+def needs_you(email: str, inbox_items: list[dict], attention: list[dict], threads: list[dict]) -> list[dict]:
+    """The dashboard's one to-do list: emails that still need your reply, once each, newest first.
+
+    From the 20 recent emails: the ones Gemini marked Needs response that you haven't answered
+    (replied_to) or dismissed. From the auto-drafter: the ones it couldn't draft ("Needs your
+    attention", with its reason). A thread already in "Scheduling threads" is left to that list.
+    Each row says why in one line and has one main button.
+    """
+    tracked = {t["thread_id"] for t in threads}
+    closed = {r["message_id"] for r in activity.with_status(email, ("dismissed", "resolved"), 200)}
+    rows: dict[str, dict] = {}
+    for a in attention:
+        rows[a["message_id"]] = {"id": a["message_id"], "thread_id": a["thread_id"], "sender": a["sender"],
+                                 "subject": a["subject"], "why": a["reason"], "when": a["when"],
+                                 "gmail_url": a["gmail_url"], "draft_url": None}
+    for m in inbox_items:
+        if (not m.get("needs_response") or m["id"] in rows or m["id"] in closed
+                or m["thread_id"] in tracked):
+            continue
+        ai = m.get("ai") or {}
+        rows[m["id"]] = {"id": m["id"], "thread_id": m["thread_id"], "sender": m["sender"], "subject": m["subject"],
+                         "why": ai.get("reason") or "Needs your reply.", "when": m["date"],
+                         "gmail_url": gmail_link(email, m["thread_id"]), "draft_url": m.get("gmail_draft_url")}
+    return list(rows.values())
+
+
+# How long "Check now" waits for the check before showing the dashboard (it keeps running after).
+CHECK_NOW_WAIT_SECONDS = 25
+
 # Short codes passed as ?notice=... after a dashboard or settings action.
 NOTICES = {
-    "checking": "Checking your inbox now. Reload in a minute to see what Fixture did.",
+    "checked": "Checked your inbox just now.",
+    "checking": "Still checking your inbox: this page shows the results so far. Reload in a moment for the rest.",
     "dismissed": "Dismissed.",
     "auto_on": "Auto-drafting is on: Fixture will draft replies to new email from now on.",
     "auto_off": "Auto-drafting is paused. Nothing new will be drafted in Gmail.",
@@ -335,6 +368,22 @@ def auto_draft_summary(creds, email: str, inbox_items: list[dict]) -> dict:
     drafted = {r["message_id"]: gmail_link(email, r["thread_id"]) for r in activity.with_status(email, ("drafted",))}
     for item in inbox_items:
         item["gmail_draft_url"] = drafted.get(item["id"])
+
+    # An email you already answered no longer needs a response: check its thread for a later message
+    # you sent (the labels judge each email alone, and the background check only runs every few minutes).
+    waiting = [m for m in inbox_items if m.get("needs_response")]
+    waiting += [{"id": r["message_id"], "thread_id": r["thread_id"]} for r in attention]
+    try:
+        replied = google_data.replied_to(creds, waiting)
+    except HttpError:
+        replied = set()
+    for item in inbox_items:
+        if item["id"] in replied:
+            item["replied"], item["needs_response"] = True, False
+    for row in attention:
+        if row["message_id"] in replied:
+            activity.finish(email, row["message_id"], "resolved", "you_replied", "You replied in this thread.")
+    attention = [r for r in attention if r["message_id"] not in replied]
     counts = activity.counts_since(email, datetime.now(timezone.utc) - timedelta(days=1))
     return {
         "can_draft": auto_drafts.can_draft(creds),
@@ -429,7 +478,7 @@ DRAFT_ERRORS = {
     "signed_out": "Your Google sign-in expired. Reload the page and sign in again.",
     "not_found": "That email isn't in its thread anymore. Reload the page and try again.",
     "google": "Couldn't read your Gmail or Calendar just now. Try again in a moment.",
-    "drafter_down": "The drafter service isn't reachable. Check that it's running (port 8003), then try again.",
+    "drafter_down": "Fixture can't draft replies right now. Try again in a minute.",
 }
 
 
@@ -606,8 +655,7 @@ def logout(request: Request):
 # --- Settings: the rules checklist and the auto-draft switch --------------------------------
 
 SETTINGS_ERRORS = {
-    "drafter_down": "The drafter service isn't reachable, so Fixture can't load or check rules right now. "
-                    "Check that it's running (port 8003), then reload.",
+    "drafter_down": "Fixture can't load your rules right now. Reload in a minute.",
 }
 
 
@@ -678,19 +726,24 @@ def set_auto_draft(request: Request, enabled: str = Form(...), back: str = Form(
 
 @app.post("/auto-drafts/check-now")
 def check_now(request: Request):
-    """Run this user's auto-draft check right away (instead of waiting for the next one)."""
+    """Run this user's auto-draft check right away (instead of waiting for the next one), and wait for it
+    (up to CHECK_NOW_WAIT_SECONDS) so the page that comes back already shows what it did."""
     email = request.session.get("email")
+    finished = True
     if email and current_credentials(request) and AUTO_DRAFT_ON:
-        watcher.check_now(email)
-    return RedirectResponse("/?notice=checking", status_code=303)
+        finished = watcher.check_now(email, wait=CHECK_NOW_WAIT_SECONDS)
+    return RedirectResponse(f"/?notice={'checked' if finished else 'checking'}", status_code=303)
 
 
 @app.post("/auto-drafts/{message_id}/dismiss")
-def dismiss(request: Request, message_id: str):
-    """Take an email off the "Needs your attention" list."""
+def dismiss(request: Request, message_id: str, thread_id: str = Form("")):
+    """Take an email off the dashboard's "Needs you" list. One the auto-drafter hasn't seen yet is
+    claimed and closed as dismissed, so it won't be drafted later either."""
     email = request.session.get("email")
     if email and current_credentials(request) and re.fullmatch(GMAIL_ID, message_id):
-        activity.dismiss(email, message_id)
+        if not activity.dismiss(email, message_id) and re.fullmatch(GMAIL_ID, thread_id):
+            if activity.claim(email, message_id, thread_id):
+                activity.finish(email, message_id, "dismissed", "dismissed", "You dismissed this email.")
     return RedirectResponse("/?notice=dismissed", status_code=303)
 
 
@@ -700,10 +753,9 @@ def dismiss(request: Request, message_id: str):
 TRACKING_ERRORS = {
     "signed_out": "Your Google sign-in expired. Reload the page and sign in again.",
     "not_tracked": "Fixture isn't tracking that thread. Reload the page.",
-    "tracker_down": "The tracker service isn't reachable. Check that it's running (port 8004), then try again.",
-    "tracker_unavailable": "The tracker service couldn't check the thread one last time, so nothing was added. "
-                           "Try again in a moment.",
-    "tracker_error": "The tracker couldn't read this thread just now. Try again in a moment.",
+    "tracker_down": "Fixture can't check this thread right now. Try again in a minute.",
+    "tracker_unavailable": "Fixture couldn't double-check the thread, so nothing was added. Try again in a moment.",
+    "tracker_error": "Fixture couldn't read this thread just now. Try again in a moment.",
     "google_error": "Couldn't reach your Gmail or Google Calendar just now, so nothing was added. Try again.",
     "thread_gone": "That thread is no longer in Gmail.",
     "no_permission": "Fixture doesn't have permission to add events to your calendar. Click \"Allow calendar "
@@ -762,12 +814,12 @@ def tracking_approve(request: Request, body: ApproveEvent):
 # Friendly messages for the chat page (static/chat.js). Never a stack trace.
 CHAT_ERRORS = {
     "signed_out": "Your Google sign-in expired. Reload the page and sign in again, or switch to a demo mailbox.",
-    "chat_down": "The chat service isn't reachable right now. Check that it's running (port 8005), then try again.",
-    "chat_error": "The chat service couldn't answer that. Try asking another way.",
-    "api_down": "The demo mailboxes aren't available: the Fixture API or its database can't be reached. "
-                "Check that the api and chromadb services are running, then try again.",
-    "no_users": "No demo mailboxes have been indexed yet. Run the rag job to index the sample emails, then reload.",
-    "unknown_mailbox": "That demo mailbox isn't indexed. Pick another one from the list.",
+    "chat_down": "Fixture's chat isn't answering right now. Try again in a minute.",
+    "chat_busy": "Fixture is busy right now (too many questions at once). Wait a few seconds and ask again.",
+    "chat_error": "Fixture couldn't answer that. Try asking another way.",
+    "api_down": "The demo mailboxes aren't available right now. Try again in a minute.",
+    "no_users": "The demo mailboxes aren't set up yet. Try again later.",
+    "unknown_mailbox": "That demo mailbox isn't available. Pick another one from the list.",
     "google": "Couldn't read your Gmail or Calendar just now. Try again in a moment.",
 }
 
@@ -876,6 +928,9 @@ def chat(request: Request, body: ChatRequest):
     answer = None
     try:
         answer = chat_client.chat(payload)
+    except chat_client.ChatBusy:
+        log.warning("chat failed mode=%s chat=rate_limited", body.mode)
+        return chat_error("chat_busy", 503)
     except chat_client.ChatUnavailable as e:
         log.warning("chat failed mode=%s chat=%s", body.mode, e)
         return chat_error("chat_down", 503)

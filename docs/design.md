@@ -15,14 +15,14 @@ approved on the dashboard (no guests, no notifications).
 | Screen | What it's for | Picture |
 |---|---|---|
 | Sign in | Google sign-in (read Calendar and Gmail; optionally create Gmail drafts) | |
-| Dashboard | Upcoming events; recent emails with live labels and a "Needs response" badge; **Draft reply in Gmail**; the Gmail drafts card, **Needs your attention**, **Fixture activity**, and **Scheduling threads** (each thread's stage, with Review and "Add to my calendar" for an agreed meeting) | [MS1 wireframe](mockup/ms1_wireframe.png) |
+| Dashboard | **Needs you** (emails still waiting on your reply, already-answered ones removed, each with Draft reply / Open / Dismiss) and **Scheduling threads** (each thread's stage, with Review and "Add to my calendar" for an agreed meeting); recent emails with live labels, upcoming events and Fixture activity folded below; a loading bar and button spinners on every page | [MS1 wireframe](mockup/ms1_wireframe.png) |
 | Settings (`/settings`) | The user's rules: hours for each weekday, buffer, notice, horizon, meeting length, and Fixed / Protected / Flexible event tiers | |
 | Chat (`/chat`) | Ask about your schedule and emails, or a fake demo mailbox with no sign-in; answers cite their sources. It replaced the MS2 search page (`/search` redirects here) | [MS2 search page](mockup/search_page.png) |
 | Draft tab (`/draft/<thread>/<email>`) | Opened in a new tab by "Draft reply in Gmail": drafts a checked reply, puts it in Gmail drafts and opens the thread in Gmail, or says why it couldn't | |
 | About (`/about`) | How the pipeline works, with the live status of the API and database | [how it works](mockup/how_it_works.png) |
 
 **Main user flow:** sign in → set your rules on Settings → turn on Gmail drafts → new scheduling
-emails get a checked reply waiting in Gmail drafts (or show up under "Needs your attention" with
+emails get a checked reply waiting in Gmail drafts (or show up under "Needs you" with
 the reason) → you review and send it yourself from Gmail → when both sides agree on a time, the
 thread shows "time agreed" → you review the event and click "Add to my calendar".
 

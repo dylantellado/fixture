@@ -44,7 +44,9 @@
       <ul class="checks">
         <li><strong>One collection per person.</strong> A search opens exactly one mailbox's collection, so it can't return someone else's email, even when two people write to the same contact.</li>
         <li><strong>The app chooses the mailbox.</strong> Which mailbox to search always comes from the app, never from an AI model or from text inside an email.</li>
-        <li><strong>Anonymized and read-only.</strong> Addresses and phone numbers are replaced before indexing, and nothing here sends email or changes a calendar.</li>
+        <li><strong>Anonymized demo data.</strong> In the demo mailboxes, addresses and phone numbers are replaced before indexing.</li>
+        <li><strong>Your account: read, draft, never send.</strong> Fixture reads your 20 most recent emails and your next events. To label an email or draft a reply, that thread (and, for a draft, your free/busy times) goes to Gemini in Fixture's own Google Cloud project. Fixture keeps only ids, labels, stages and agreed times, never the text, and deletes its labels when you sign out.</li>
+        <li><strong>Nothing happens without you.</strong> Replies go to your Gmail drafts for you to review and send. A meeting is added to your calendar only after you approve it, with no guests and no notifications.</li>
       </ul>
     </section>
 

@@ -181,11 +181,15 @@
       note.title = "The model's answer didn't pass the check, so Fixture wrote this one from the data directly.";
       meta.appendChild(note);
     }
-    if (answer.sources.length) {
-      meta.appendChild(el("span", "", `${answer.sources.length} source${answer.sources.length === 1 ? "" : "s"}`));
-    }
     wrap.appendChild(meta);
-    if (answer.sources.length) wrap.appendChild(sourceList(answer.sources));
+    // Sources start folded: the answer is what matters, the list is there to check it.
+    if (answer.sources.length) {
+      const details = el("details", "sources-toggle");
+      const n = answer.sources.length;
+      details.appendChild(el("summary", "", `Show ${n} source${n === 1 ? "" : "s"}`));
+      details.appendChild(sourceList(answer.sources));
+      wrap.appendChild(details);
+    }
     scrollDown();
   }
 

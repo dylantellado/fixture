@@ -180,12 +180,15 @@ database.
    and **adding approved events** (without them Fixture stays read-only).
 2. **Settings:** your hours for each weekday, buffer between meetings, notice, how far ahead, default
    meeting length, and which events are Fixed, Protected or Flexible.
-3. **Dashboard:** your next events and your 20 newest emails, each labeled (e.g. `proposed_times`,
-   "Needs response"). On one that needs a reply, **Draft reply in Gmail** opens a tab that drafts a
-   reply offering only times your calendar and rules allow, puts it in your Gmail drafts and opens
-   it in Gmail. You review it and send it yourself: **Fixture never sends email.**
+3. **Dashboard:** two lists. **Needs you** has each email that still waits on your reply (labeled
+   by Gemini, minus any you already answered in the thread or dismissed, plus any the auto-drafter
+   couldn't handle, with the reason). **Draft reply** opens a tab that drafts a reply offering only
+   times your calendar and rules allow (dinner, lunch, brunch or breakfast invitations only get
+   times in that meal's window, cut from your hours), puts it in your Gmail drafts and opens it in
+   Gmail. You review it and send it yourself: **Fixture never sends email.** Your 20 newest emails,
+   next events and Fixture's activity are folded below.
 4. With Gmail drafts allowed, new scheduling emails get a checked draft automatically every few
-   minutes; anything it can't handle appears under **Needs your attention**, with the reason.
+   minutes; **Check now** runs the check while you wait and shows when it last ran.
 5. **Scheduling threads** shows where each thread stands. When both sides agree on a time, click
    **Review**, then **Add to my calendar** (no guests, no notifications).
 6. **Chat** about your own account: *"When am I free for 30 minutes this week?"*,
@@ -473,9 +476,11 @@ On every check Fixture also follows up its waiting drafts:
 | the draft is gone and you replied | "Sent by you" |
 | the draft is gone and you didn't reply | "Discarded" |
 
-The dashboard's **Gmail drafts** card shows the switch, the last check and 24-hour counts;
-**Needs your attention** lists emails with the reason (Open in Gmail, Draft reply, Dismiss); and
-**Fixture activity** lists the last 20 outcomes with the rules version each draft followed.
+The top of the dashboard shows the switch and when the last check ran (**Check now** waits up to
+25 s for it, then shows the results). Emails needing attention join **Needs you** with the reason
+(Draft reply, Open, Dismiss); one you already answered in its thread leaves the list at once
+(`google_data.replied_to` reads the thread's ids, labels and dates, never text) and is recorded as
+resolved. **Fixture activity** (folded) lists the last 20 outcomes.
 `AUTO_DRAFT=off` in `.env` turns the background check off for the whole app.
 
 ### Allowing Gmail drafts (Google consent screen and sign-in)
@@ -791,6 +796,8 @@ nothing; the web app gathers the signed-in user's data and sends it with each re
   - `emails`: `account` only (`null` in demo; `null` in account mode means no emails to search). The recent
     inbox, at most 50: `[{"id", "thread_id", "from", "date", "subject", "snippet", "label"?}]`.
 - Response: always `200` for a valid request; `422` for invalid input; `503` if Gemini or the api can't be reached.
+  Gemini rate limits and server errors are retried 3 times (waits of 2, 4 and 8 s); if Gemini is still rate
+  limited, the `503` carries a `Retry-After` header, and the web app tells the user it's busy rather than down.
 
   ```json
   {

@@ -28,6 +28,7 @@ from zoneinfo import ZoneInfo
 import checker
 import context as context_module
 import draft
+import meals
 import slots
 import tiers
 from classifier_client import ClassifierUnavailable
@@ -146,11 +147,23 @@ def run(request: DraftRequest, deps: Deps) -> dict:
         return finish("no_reply_needed")
 
     # 2. Rules and calendar. Every busy block is blocked; event titles only set tiers (buffers, suggestions).
+    bodies = [m["body"] for m in reversed(thread)]  # most recent first
+    # A meal invitation only gets times inside that meal's window, cut from the user's own hours (meals.py).
+    meal = meals.detect_meal([f"{m['subject']}\n{m['body']}" for m in reversed(thread)])
+    default_minutes = rules.default_meeting_minutes
+    if meal:
+        narrowed = meals.meal_rules(rules, meal)
+        if narrowed is None:
+            response["warnings"].append(
+                f"This looks like a {meal} invitation, but your hours don't include {meal} time "
+                f"({meals.window_label(meal)}), so times inside your usual hours are offered.")
+        else:
+            rules, default_minutes = narrowed, meals.meal_default_minutes(meal)
+    fields["meal"] = meal
     cal, blocks, events = tiers.build_calendar(
         [(b.start, b.end, b.calendar) for b in request.busy],
         [(e.start, e.end, e.title, e.calendar) for e in request.events], rules, now, tz, request.busy_until)
-    bodies = [m["body"] for m in reversed(thread)]  # most recent first
-    minutes, minutes_source = slots.meeting_minutes(bodies, rules.default_meeting_minutes)
+    minutes, minutes_source = slots.meeting_minutes(bodies, default_minutes)
     all_slots = slots.free_slots(cal, minutes)
     windows = slots.free_windows(cal, minutes)
     candidates = slots.pick_candidates(all_slots, tz)

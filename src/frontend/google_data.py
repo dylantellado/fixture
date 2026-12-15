@@ -192,6 +192,35 @@ def fetch_email_headers(creds: Credentials, message_ids: list[str], missing_ok: 
     return {m["id"]: m for m in found if m}
 
 
+def replied_to(creds: Credentials, messages: list[dict]) -> set[str]:
+    """The ids of the given messages that the user has already answered: their thread holds a message
+    the user sent after them. messages are dicts with "id" and "thread_id".
+
+    Reads each thread once with format="minimal" (ids, labels and dates only, never text), in parallel.
+    A thread Gmail can't read counts as not replied, so nothing is hidden by mistake.
+    """
+    by_thread: dict[str, list[str]] = {}
+    for m in messages:
+        by_thread.setdefault(m["thread_id"], []).append(m["id"])
+
+    def read(thread_id: str) -> set[str]:
+        service = build("gmail", "v1", credentials=creds)  # one client per thread
+        try:
+            thread = service.users().threads().get(userId="me", id=thread_id, format="minimal").execute()
+        except HttpError:
+            return set()
+        received = {m.get("id"): int(m.get("internalDate", 0)) for m in thread.get("messages", [])
+                    if "DRAFT" not in m.get("labelIds", [])}
+        sent = [int(m.get("internalDate", 0)) for m in thread.get("messages", [])
+                if "SENT" in m.get("labelIds", []) and "DRAFT" not in m.get("labelIds", [])]
+        return {i for i in by_thread[thread_id] if i in received and any(t > received[i] for t in sent)}
+
+    if not by_thread:
+        return set()
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        return set().union(*pool.map(read, list(by_thread)))
+
+
 def fetch_calendar_context(creds: Credentials, days: int = 14) -> dict:
     """Busy times and events for the next `days` days, and the user's time zone, for drafting a
     reply (draft_inputs.py) and for tracking a thread (track_inputs.py).

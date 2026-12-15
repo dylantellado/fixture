@@ -139,7 +139,7 @@ def test_page_signed_out_is_demo_only(monkeypatch, api):
     assert "Sign in</a> to ask about your own calendar" in page.text
     assert '<option value="user_01" selected>Priya Shah</option>' in page.text
     assert 'href="/chat" aria-current="page">Chat</a>' in page.text  # in the top bar
-    assert "Demo data · fake, generated mailboxes" in page.text
+    assert "Demo data · fictional mailboxes" in page.text
     config = json.loads(re.search(r'id="chat-config">(.*?)</script>', page.text).group(1))
     assert config["demo"]["user_01"] == main.EXAMPLE_QUESTIONS["user_01"]
 
@@ -149,7 +149,7 @@ def test_page_signed_in_starts_in_account_mode(monkeypatch, api):
     assert page.status_code == 200
     assert 'data-mode="account"' in page.text
     assert "My account" in page.text and "Demo mailbox" in page.text
-    assert "Your account · read-only, nothing saved" in page.text
+    assert "Your account · read-only" in page.text
     config = json.loads(re.search(r'id="chat-config">(.*?)</script>', page.text).group(1))
     assert config["account"] == main.ACCOUNT_QUESTIONS
 
@@ -166,14 +166,14 @@ def test_page_shows_a_friendly_error_when_the_api_is_down(monkeypatch):
     monkeypatch.setattr(api_client, "list_users", down)
     page = browser(monkeypatch, signed_in=False).get("/chat")
     assert page.status_code == 200
-    assert "Fixture API or its database can" in page.text
+    assert "available right now. Try again in a minute" in page.text
     assert "Traceback" not in page.text
 
 
 def test_page_says_when_no_mailbox_is_indexed(monkeypatch):
     monkeypatch.setattr(api_client, "list_users", lambda: [])
     page = browser(monkeypatch, signed_in=False).get("/chat")
-    assert "No demo mailboxes have been indexed yet" in page.text
+    assert "set up yet. Try again later" in page.text
 
 
 # --- POST /api/chat: demo mode --------------------------------------------------------------
@@ -203,7 +203,7 @@ def test_demo_unknown_mailbox(monkeypatch, api, chat_service):
     response = browser(monkeypatch, signed_in=False).post(
         "/api/chat", json={"mode": "demo", "mailbox": "user_99", "messages": [user_message()]})
     assert response.status_code == 400
-    assert "isn't indexed" in response.json()["error"]
+    assert "isn't available" in response.json()["error"]
     assert chat_service == []
 
 
@@ -382,6 +382,7 @@ def test_account_mode_google_error(monkeypatch, chat_service, no_google_writes):
 
 @pytest.mark.parametrize("error, code, status", [
     (chat_client.ChatUnavailable("ConnectError"), "chat_down", 503),
+    (chat_client.ChatBusy("rate limited"), "chat_busy", 503),
     (chat_client.ChatError(422), "chat_error", 502),
 ])
 def test_chat_service_errors_are_friendly(monkeypatch, api, error, code, status):
@@ -475,6 +476,7 @@ def test_client_posts_to_the_chat_service(monkeypatch):
 @pytest.mark.parametrize("response, error, raised", [
     (None, httpx.ConnectError("refused"), chat_client.ChatUnavailable),
     (httpx.Response(503, json={"detail": "Gemini down"}), None, chat_client.ChatUnavailable),
+    (httpx.Response(503, json={"detail": "busy"}, headers={"Retry-After": "10"}), None, chat_client.ChatBusy),
     (httpx.Response(200, text="not json"), None, chat_client.ChatUnavailable),
     (httpx.Response(422, json={"detail": []}), None, chat_client.ChatError),
 ])

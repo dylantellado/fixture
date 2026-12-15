@@ -301,7 +301,7 @@ def test_dashboard_shows_gemini_labels(dashboard, classifier):
     browser, emails, address = dashboard
     main.label_cache.save(address, emails[1]["id"], answer(label="none", needs_response=False))
     page = browser.get("/").text
-    assert "Labeled by Gemini (gemini-test) using labeling rules v1.2" in page
+    assert "Gemini gemini-test, labeling rules v1.2" in page
     assert 'class="label-chip label-new_request" title="D1: asks to meet; NR1."' in page  # reason on hover
     assert "Needs response</span>" in page and 'data-filter="needs-response"' in page
     assert "Not scheduling" in page  # the cached one
@@ -328,7 +328,7 @@ def test_dashboard_falls_back_when_classifier_is_down(dashboard, monkeypatch):
     browser, _, _ = dashboard
     monkeypatch.setattr(classifier_client, "health", raise_(classifier_client.ClassifierUnavailable("down")))
     page = browser.get("/").text
-    assert "The Gemini classifier isn't reachable" in page
+    assert "Smart labels are unavailable right now" in page
     assert ">Scheduling</span>" in page  # the keyword tag
     assert "mentions <strong>“meeting”</strong>" in page
     assert 'data-filter="needs-response"' not in page  # no Gemini, no needs-response filter
@@ -342,7 +342,7 @@ def test_dashboard_falls_back_when_the_cloud_run_token_fails(dashboard, monkeypa
     monkeypatch.setattr(classifier_client, "_fetch_id_token", raise_(RefreshError("expired")))
     monkeypatch.setattr(classifier_client.httpx, "get", raise_(AssertionError("must not be called without a token")))
     page = browser.get("/").text
-    assert "The Gemini classifier isn't reachable" in page
+    assert "Smart labels are unavailable right now" in page
     assert ">Scheduling</span>" in page  # the keyword tag
 
 

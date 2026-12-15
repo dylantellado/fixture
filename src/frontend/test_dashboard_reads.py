@@ -117,3 +117,39 @@ def test_events_merge_calendars_in_time_order_and_skip_unreadable_ones(fake_buil
     assert [e["title"] for e in result["items"]] == ["meeting", "lecture"]
     assert [c["name"] for c in result["calendars"]] == ["Primary", "Club"]
     assert result["skipped"] == ["Team", "Busy only"]
+
+
+# conftest.py fakes replied_to for every test; this is the real one, kept at import time.
+REAL_REPLIED_TO = google_data.replied_to
+
+
+class FakeThreads:
+    """threads().get(format="minimal"): each thread's messages with their labels and dates."""
+
+    def __init__(self, threads, broken=()):
+        self.threads, self.broken = threads, set(broken)
+
+    def users(self):
+        return self
+
+    def get(self, userId, id, format):
+        assert format == "minimal"  # never the text
+        return Call(http_error(404) if id in self.broken else {"messages": self.threads[id]})
+
+
+def msg(message_id, when, *labels):
+    return {"id": message_id, "internalDate": str(when), "labelIds": list(labels)}
+
+
+def test_replied_to_finds_emails_you_answered_later(fake_build):
+    gmail = FakeThreads({
+        "t1": [msg("a", 100, "INBOX"), msg("me1", 200, "SENT")],          # you replied after a
+        "t2": [msg("b", 100, "INBOX"), msg("d", 300, "DRAFT")],           # only a draft: not a reply
+        "t3": [msg("me0", 50, "SENT"), msg("c", 100, "INBOX")],           # you wrote first, then they did
+        "t4": [msg("e", 100, "INBOX"), msg("f", 200, "INBOX"), msg("me2", 300, "SENT")],
+    }, broken={"t5"})
+    fake_build["gmail"] = type("G", (), {"users": lambda self: type("U", (), {"threads": lambda s: gmail})()})()
+    asked = [{"id": "a", "thread_id": "t1"}, {"id": "b", "thread_id": "t2"}, {"id": "c", "thread_id": "t3"},
+             {"id": "e", "thread_id": "t4"}, {"id": "f", "thread_id": "t4"}, {"id": "g", "thread_id": "t5"}]
+    assert REAL_REPLIED_TO("creds", asked) == {"a", "e", "f"}
+    assert REAL_REPLIED_TO("creds", []) == set()

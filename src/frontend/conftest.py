@@ -61,3 +61,11 @@ def fresh_demo_limits(monkeypatch, tmp_path):
     limiter = demo_limits.DemoLimiter(tmp_path / "demo_limits.db", demo_limits.Limits())
     monkeypatch.setattr(main, "demo_limiter", limiter)
     return limiter
+
+
+@pytest.fixture(autouse=True)
+def no_replies_yet(monkeypatch):
+    """The dashboard asks Gmail which emails were already answered (google_data.replied_to).
+    By default nothing was; tests that need a reply set main.google_data.replied_to themselves."""
+    import google_data
+    monkeypatch.setattr(google_data, "replied_to", lambda creds, messages: set())

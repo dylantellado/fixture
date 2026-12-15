@@ -69,10 +69,15 @@ def health():
     return {"status": "ok", "model": MODEL}
 
 
+# Seconds a caller should wait after Gemini rate limited every attempt (the Retry-After header).
+RATE_LIMIT_RETRY_AFTER = 10
+
+
 @app.post("/chat", response_model=ChatResponse)
 def post_chat(request: ChatRequest, deps: chat.Deps = Depends(get_deps)):
     """Valid requests get 200 (grounded or the code-built fallback); invalid input gets 422;
-    503 if Gemini or the api can't be reached; a bug gets 500 with no details."""
+    503 if Gemini or the api can't be reached (with
+    Retry-After when Gemini is only rate limited); a bug gets 500 with no details."""
     started = time.monotonic()
     base = {"event": "chat", "mode": request.mode, "messages": len(request.messages), "model": deps.model}
     try:
@@ -82,6 +87,10 @@ def post_chat(request: ChatRequest, deps: chat.Deps = Depends(get_deps)):
         log.warning("chat failed: %s", kind, extra={"fields": {
             **base, "status": "error", "error_type": kind, "gemini_code": getattr(error, "code", None),
             "latency_ms": round((time.monotonic() - started) * 1000)}})
+        if kind == "rate_limited":
+            # Still 503, with Retry-After so the web app can say "busy" rather than "down".
+            raise HTTPException(status_code=503, detail="the chat model is busy (rate limited); try again shortly",
+                                headers={"Retry-After": str(RATE_LIMIT_RETRY_AFTER)})
         what = "the chat model" if isinstance(error, GeminiError) else "the search api"
         raise HTTPException(status_code=503, detail=f"{what} is unavailable; try again in a moment")
     except Exception as error:
