@@ -53,14 +53,14 @@ def test_a_grounded_answer_logs_counts_only(caplog, make_deps):
     response, lines, raw = capture(
         caplog, make_deps, secret_request(),
         call("list_events", start_date="2026-12-03", end_date="2026-12-04"),
-        call("search_emails", query="SECRET northbridge"), call("scheduling_threads"),
+        call("search_emails", query="SECRET northbridge"),
         text("SECRET-REPLY CS 181 is Thu, Dec 3, 2:00–3:15 PM EST."))
     assert response.status_code == 200 and response.json()["grounded"]
     assert_clean(raw)
     line = [entry for entry in lines if entry.get("event") == "chat"][0]
     assert line["status"] == "ok" and line["mode"] == "account" and line["grounded"] is True
-    assert line["tools"] == ["list_events", "search_emails", "scheduling_threads"] and line["tool_calls"] == 3
-    assert line["sources"] >= 3 and line["input_tokens"] == 400 and "latency_ms" in line
+    assert line["tools"] == ["list_events", "search_emails"] and line["tool_calls"] == 2
+    assert line["sources"] >= 2 and line["input_tokens"] == 300 and "latency_ms" in line
 
 
 def test_the_fallback_and_errors_log_no_text(caplog, make_deps):

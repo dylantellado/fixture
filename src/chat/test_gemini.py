@@ -98,6 +98,15 @@ def test_a_transient_error_is_retried_with_growing_waits():
     assert client._client.models.calls == MAX_ATTEMPTS == len(RETRY_WAITS) + 1
 
 
+def test_a_timeout_is_retried_at_once():
+    client = client_with(httpx.ReadTimeout("slow"), response([types.Part(text="ok")]))
+    waits = []
+    client.sleep = waits.append
+    assert client.chat("s", [{"role": "user", "text": "hi"}], []).text == "ok"
+    assert waits == []  # no wait after a timeout: only rate limits and server errors back off
+    assert gemini.CALL_TIMEOUT_MS == 15_000
+
+
 @pytest.mark.parametrize("error, kind", [(api_error(429), "rate_limited"), (api_error(400), "api_error"),
                                          (ValueError("x"), "unreachable")])
 def test_error_kinds(error, kind):

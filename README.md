@@ -826,7 +826,7 @@ nothing; the web app gathers the signed-in user's data and sends it with each re
   | `find_free_times` | `start_date`, `end_date`, `minutes` (optional, default from the rules) | free slots computed in code from `schedule.events` and `schedule.rules` (identical copies of the drafter's `rules.py`, `tiers.py`, `slots.py`, `rules/default_rules.json`; a test fails if they drift, like the tracker's) |
   | `scheduling_threads` | `stage` (optional) | threads from `schedule.threads` |
 
-  At most 4 tool rounds per request.
+  At most 2 tool rounds per request; a Gemini call that takes over 15 s is sent again at once. In account mode the web app reads Calendar and Gmail in parallel and reuses them for 2 minutes, in memory only (dropped on sign-out or a rules change).
 - **Privacy:** logs hold mode, tool names, counts, statuses, tokens and timing only. Never message text,
   email text, subjects, names, addresses, event titles or times. Nothing is saved.
 

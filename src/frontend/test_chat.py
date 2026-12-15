@@ -484,3 +484,38 @@ def test_client_errors(monkeypatch, response, error, raised):
     fake_post(monkeypatch, response, error)
     with pytest.raises(raised):
         chat_client.chat({"mode": "demo"})
+
+
+# --- Speed: Calendar and Gmail are reused for a couple of minutes ------------------------------
+
+
+def test_a_follow_up_question_reuses_the_calendar_and_inbox(monkeypatch, fake_google, chat_service):
+    client = browser(monkeypatch, signed_in=True)
+    ask = {"mode": "account", "messages": [user_message()]}
+    assert client.post("/api/chat", json=ask).status_code == 200
+    reads = [c[0] for c in fake_google]
+    assert "calendar" in reads and "emails" in reads
+    fake_google.clear()
+    assert client.post("/api/chat", json=ask).status_code == 200
+    assert fake_google == []  # nothing read from Google the second time
+
+    # Once the copy is too old, Google is read again.
+    monkeypatch.setattr(chat_inputs, "ACCOUNT_CACHE_SECONDS", -1)
+    chat_inputs.forget(USER)
+    assert client.post("/api/chat", json=ask).status_code == 200
+    fake_google.clear()
+    assert client.post("/api/chat", json=ask).status_code == 200
+    assert {"calendar", "emails"} <= {c[0] for c in fake_google}
+
+
+def test_changed_rules_or_signing_out_drop_the_copy(monkeypatch, fake_google, chat_service):
+    client = browser(monkeypatch, signed_in=True)
+    ask = {"mode": "account", "messages": [user_message()]}
+    client.post("/api/chat", json=ask)
+    fake_google.clear()
+    monkeypatch.setattr(main.user_settings, "rules", lambda email: {"rules": {"buffer_minutes": 5}})
+    client.post("/api/chat", json=ask)
+    assert "calendar" in [c[0] for c in fake_google]  # new rules: read again
+    assert USER in chat_inputs._recent
+    client.get("/auth/logout", follow_redirects=False)
+    assert USER not in chat_inputs._recent

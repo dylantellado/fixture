@@ -35,7 +35,9 @@ TRANSIENT_CODES = {408, 429, 500, 502, 503, 504}
 # Vertex AI's shared Gemini quota sends short bursts of 429s; one 1.5 s retry wasn't enough at the demo.
 RETRY_WAITS = (2, 4, 8)
 MAX_ATTEMPTS = len(RETRY_WAITS) + 1
-CALL_TIMEOUT_MS = 45_000
+# Most calls take about 2 s, but a few stall for 10-17 s. Give up on a call after 15 s and send it again
+# at once (a timeout isn't a rate limit, so there's no wait): the fresh call is usually fast.
+CALL_TIMEOUT_MS = 15_000
 TEMPERATURE = 0.2
 
 
@@ -162,7 +164,8 @@ class GeminiClient:
                     log.warning("gemini attempt %d failed (%s), retrying", attempt, code or type(error).__name__,
                                 extra={"fields": {"event": "gemini_retry", "attempts": attempt, "gemini_code": code,
                                                   "error_type": type(error).__name__}})
-                    self.sleep(RETRY_WAITS[attempt - 1])
+                    if not isinstance(error, httpx.TimeoutException):
+                        self.sleep(RETRY_WAITS[attempt - 1])
                     continue
                 raise _as_gemini_error(error) from error
         raise GeminiError("unreachable", kind="unreachable")  # pragma: no cover (the loop always returns or raises)

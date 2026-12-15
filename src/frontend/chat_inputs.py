@@ -18,11 +18,17 @@ Two modes:
              emails              up to 50 recent inbox emails (headers and Gmail's
                                  snippet, no bodies), with the cached label if any
 
-Nothing here is stored, and nothing is written to Google. Logs (in main.py) hold
+Calendar and Gmail are read at the same time, and what was read is kept in memory for
+ACCOUNT_CACHE_SECONDS, so a follow-up question doesn't wait for Google again (never on disk;
+forget() drops it, and signing out calls it). Nothing here is stored, and nothing is written to Google. Logs (in main.py) hold
 the mode, counts, statuses and timing only: never message text, email text,
 subjects, names, addresses or event titles.
 """
 
+import json
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -38,6 +44,8 @@ from tracking_store import TrackingStore
 
 MAX_MESSAGES = 20  # the contract's limit: only the newest are sent
 MAX_EMAILS = 50
+# How long one user's calendar, inbox and threads are reused between questions (in memory only).
+ACCOUNT_CACHE_SECONDS = 120
 MAX_THREADS = 50
 # The demo mailboxes are fictional students on US Eastern time (docs/data/corpus_notes.md).
 DEMO_TIMEZONE = "America/New_York"
@@ -110,7 +118,12 @@ def inbox_emails(creds, cache: ClassificationCache, user_email: str,
 
     Returns (the emails for the chat service, google_data's dicts for the same emails).
     """
-    emails = google_data.fetch_emails(creds, MAX_EMAILS)
+    return shape_emails(google_data.fetch_emails(creds, MAX_EMAILS), cache, user_email, timezone_name)
+
+
+def shape_emails(emails: list[dict], cache: ClassificationCache, user_email: str,
+                 timezone_name: str) -> tuple[list[dict], list[dict]]:
+    """inbox_emails() for emails google_data already read."""
     labels = track_inputs.cached_labels(cache, user_email, [e["id"] for e in emails])
     try:
         zone = ZoneInfo(timezone_name)
@@ -164,10 +177,8 @@ def account_payload(creds, cache: ClassificationCache, tracking: TrackingStore, 
 
     Read-only Google calls. Raises googleapiclient's HttpError.
     """
-    calendar = google_data.fetch_calendar_context(creds, draft_inputs.busy_days(user_rules))
+    calendar, emails, threads = account_context(creds, cache, tracking, user["email"], user_rules)
     timezone_name = calendar["timezone"]
-    emails, raw_emails = inbox_emails(creds, cache, user["email"], timezone_name)
-    threads = tracked_threads(creds, tracking, user["email"], {e["id"]: e for e in raw_emails})
     return {
         "mode": "account",
         "messages": recent_messages(messages),
@@ -182,6 +193,37 @@ def account_payload(creds, cache: ClassificationCache, tracking: TrackingStore, 
         },
         "emails": emails,
     }
+
+
+_recent: dict[str, tuple[float, str, tuple]] = {}  # account -> (expires at, rules key, (calendar, emails, threads))
+_recent_lock = threading.Lock()
+
+
+def account_context(creds, cache: ClassificationCache, tracking: TrackingStore, user_email: str,
+                    user_rules: dict | None) -> tuple[dict, list[dict], list[dict]]:
+    """(calendar, emails, threads) for one user: reused for ACCOUNT_CACHE_SECONDS if their rules
+    didn't change, else read again, Calendar and Gmail at the same time."""
+    rules_key = json.dumps(user_rules or {}, sort_keys=True)
+    with _recent_lock:
+        hit = _recent.get(user_email)
+    if hit and hit[0] > time.monotonic() and hit[1] == rules_key:
+        return hit[2]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        calendar_job = pool.submit(google_data.fetch_calendar_context, creds, draft_inputs.busy_days(user_rules))
+        emails_job = pool.submit(google_data.fetch_emails, creds, MAX_EMAILS)
+        calendar, raw_emails = calendar_job.result(), emails_job.result()
+    emails, raw_emails = shape_emails(raw_emails, cache, user_email, calendar["timezone"])
+    threads = tracked_threads(creds, tracking, user_email, {e["id"]: e for e in raw_emails})
+    context = (calendar, emails, threads)
+    with _recent_lock:
+        _recent[user_email] = (time.monotonic() + ACCOUNT_CACHE_SECONDS, rules_key, context)
+    return context
+
+
+def forget(user_email: str) -> None:
+    """Drop what account_context() kept for this user (signing out)."""
+    with _recent_lock:
+        _recent.pop(user_email, None)
 
 
 # --- The answer, for the browser ------------------------------------------------------------
