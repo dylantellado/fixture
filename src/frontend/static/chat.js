@@ -2,8 +2,8 @@
 //
 // The conversation lives only in this tab, in `history` below: nothing is saved, and
 // reloading the page starts over. Each question sends the last 20 messages to the web app
-// (POST /api/chat), which adds the data to ask about (a demo mailbox, or the signed-in
-// user's calendar, inbox and tracked threads, read-only) and asks the chat service.
+// (POST /api/chat), which adds the data to ask about (the signed-in user's calendar, inbox
+// and tracked threads, read-only) and asks the chat service.
 // The answer is revealed as if typed (the server doesn't stream), with the sources it
 // relied on underneath and a "Checked" marker when it passed the grounding check.
 //
@@ -18,18 +18,12 @@
 
   const log = document.getElementById("chat-log");
   const empty = document.getElementById("chat-empty");
-  const emptyHint = document.getElementById("chat-empty-hint");
   const examples = document.getElementById("chat-examples");
   const form = document.getElementById("chat-form");
   const input = document.getElementById("chat-input");
   const send = document.getElementById("chat-send");
   const errorBox = document.getElementById("chat-error");
-  const pageError = document.getElementById("chat-page-error");
-  const mailboxSelect = document.getElementById("chat-mailbox");
-  const mailboxField = mailboxSelect ? mailboxSelect.closest(".chat-mailbox") : null;
-  const badge = document.getElementById("chat-badge");
 
-  let mode = root.dataset.mode; // "account" or "demo"
   let history = []; // [{role, content}], oldest first
   let busy = false;
 
@@ -44,57 +38,25 @@
     log.scrollTop = log.scrollHeight;
   }
 
-  function mailbox() {
-    return mailboxSelect ? mailboxSelect.value : null;
-  }
-
   // --- Empty state: a few example questions to click ----------------------------------------
 
   function showExamples() {
     examples.replaceChildren();
-    const questions = mode === "account" ? config.account : (config.demo[mailbox()] || []);
-    questions.forEach((question) => {
+    config.examples.forEach((question) => {
       const chip = el("button", "chip", question);
       chip.type = "button";
       chip.addEventListener("click", () => ask(question));
       examples.appendChild(chip);
     });
-    emptyHint.textContent = mode === "account"
-      ? "About your calendar for the next two weeks, your recent inbox, and the threads Fixture follows."
-      : "About one fictional student's scheduling emails.";
   }
 
-  // Start over: a new mode or mailbox means different data, so the old answers don't apply.
+  // Start over ("New chat"): forget the conversation.
   function reset() {
     history = [];
     log.replaceChildren(empty);
     empty.hidden = false;
     errorBox.hidden = true;
     showExamples();
-  }
-
-  function setMode(next) {
-    mode = next;
-    root.dataset.mode = next;
-    document.querySelectorAll(".segmented [data-mode]").forEach((b) => {
-      b.setAttribute("aria-pressed", String(b.dataset.mode === next));
-    });
-    if (mailboxField) mailboxField.hidden = next !== "demo";
-    if (pageError) pageError.hidden = next !== "demo";
-    if (badge) badge.textContent = badge.dataset[next];
-    rememberInUrl();
-    reset();
-  }
-
-  // Keep the choice in the URL, so a reload opens the same mode and mailbox (not the conversation).
-  function rememberInUrl() {
-    const params = new URLSearchParams();
-    if (mode === "demo") {
-      params.set("mode", "demo");
-      if (mailbox()) params.set("mailbox", mailbox());
-    }
-    const query = params.toString();
-    window.history.replaceState(null, "", query ? `/chat?${query}` : "/chat");
   }
 
   // --- Messages --------------------------------------------------------------------------
@@ -205,7 +167,6 @@
     if (!question || busy) return;
     busy = true;
     send.disabled = true;
-    if (mailboxSelect) mailboxSelect.disabled = true; // the mailbox can't change mid-question
     errorBox.hidden = true;
     input.value = "";
     autosize();
@@ -220,7 +181,7 @@
       const response = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mode, mailbox: mode === "demo" ? mailbox() : null, messages: history.slice(-MAX_SENT) }),
+        body: JSON.stringify({ messages: history.slice(-MAX_SENT) }),
       });
       const data = await response.json().catch(() => ({}));
       if (response.ok) answer = data;
@@ -248,7 +209,6 @@
     }
     busy = false;
     send.disabled = false;
-    if (mailboxSelect) mailboxSelect.disabled = false;
     input.focus();
   }
 
@@ -270,15 +230,6 @@
     }
   });
   input.addEventListener("input", autosize);
-  document.querySelectorAll(".segmented [data-mode]").forEach((b) => {
-    b.addEventListener("click", () => { if (!busy && b.dataset.mode !== mode) setMode(b.dataset.mode); });
-  });
-  if (mailboxSelect) {
-    mailboxSelect.addEventListener("change", () => {
-      rememberInUrl();
-      reset();
-    });
-  }
   document.getElementById("chat-new").addEventListener("click", () => { if (!busy) reset(); });
 
   showExamples();

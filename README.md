@@ -4,8 +4,8 @@ An autonomous scheduling assistant for students who are recruiting or networking
 
 Seven Python services (FastAPI), run with Docker Compose on a laptop and on Kubernetes (GKE) in the cloud.
 
-**Live app:** https://34-107-217-80.sslip.io (GKE; [how it's deployed](docs/deployment.md)); QR code in [`docs/ms5/qr.png`](docs/ms5/qr.png). No Google account
-needed to try it: open **Chat** and ask about a demo mailbox ([Usage](#usage)).
+**Live app:** https://34-107-217-80.sslip.io (GKE; [how it's deployed](docs/deployment.md)); QR code in [`docs/ms5/qr.png`](docs/ms5/qr.png). Sign in with a
+Google account listed as a test user; the first sign-in asks for your hours and rules once ([Usage](#usage)).
 
 ## MS5: Kubernetes, CI/CD and the ML workflow
 
@@ -46,7 +46,7 @@ Where each Milestone 5 requirement lives. The earlier milestones are [further do
   owners and editors).
 - `secrets/web_credentials.json`, the "Fixture Web" OAuth client, from a teammate (never commit it).
 - To sign in to the web app: a Google account listed as a **test user** on the OAuth consent screen.
-  Without one, the demo mode still works.
+  Every page except sign-in, About and Privacy needs it.
 - To deploy: project owner rights, `kubectl` and `gke-gcloud-auth-plugin`
   (`gcloud components install kubectl gke-gcloud-auth-plugin`); see [Deploy to the cloud](#deploy-to-the-cloud-gke).
 
@@ -66,8 +66,8 @@ Where each Milestone 5 requirement lives. The earlier milestones are [further do
    dvc pull
    ```
 
-3. For Google sign-in, put `secrets/web_credentials.json` (from a teammate) in `secrets/`. The rest
-   of the app, including the demo chat, works without it.
+3. For Google sign-in, put `secrets/web_credentials.json` (from a teammate) in `secrets/`. Without
+   it only the sign-in, About and Privacy pages work.
 
 ### Run locally
 
@@ -144,55 +144,48 @@ Locally the web app is http://localhost:8501; deployed, it's the live URL above.
 below works on both (the deployed services other than the web app are internal: reach one with
 `kubectl -n fixture port-forward svc/api 8000:8000`).
 
-### Demo mode (no sign-in)
+### Your account
 
-For anyone, including showcase visitors who aren't Google test users. Everything here is fake,
-generated email; nothing is stored.
-
-1. Open the app and click **Chat** (or "Ask the chat about a demo mailbox" on the sign-in page).
-2. Pick a demo mailbox and ask, for example (for `user_01`): *"When is my Larkmoor superday?"*,
-   *"How does Rohan like to meet?"*, *"Who wants to reschedule?"*
-3. The answer lists the emails it used, and **✓ Checked** means every date and time in it was found
-   in them, checked in code before you saw it.
-
-The same through HTTP:
-
-```sh
-curl -s -X POST http://localhost:8501/api/chat -H 'Content-Type: application/json' \
-  -d '{"mode": "demo", "mailbox": "user_01", "messages": [{"role": "user", "content": "Who wants to reschedule?"}]}'
-# {"reply": "...", "sources": [{...}], "tools_used": ["search_emails"], "grounded": true}
-```
-
-The demo is rate limited, because anyone can use it: 10 questions a minute and 100 a day per visitor
-(IP address), and 2,000 Gemini calls a day for all visitors together. Over a limit, `/api/chat` answers
-`429` with a `Retry-After` header and a message the chat page shows, e.g. `{"error": "You're asking
-faster than the demo allows (10 questions a minute). Wait a moment, then try again.", "code":
-"rate_minute"}` (other codes: `rate_day`, `demo_budget`). The limits are settings
-(`DEMO_CHAT_PER_MINUTE`, `DEMO_CHAT_PER_DAY`, `DEMO_GEMINI_CALLS_PER_DAY`; on GKE in the ConfigMap);
-signed-in chat isn't limited.
-
-The **About** page (`/about`) shows how the pipeline works and the live status of the api and its
-database.
-
-### Signed in with Google (test users)
+You need a Google account listed as a test user (see [Known issues](#known-issues-and-limitations)).
 
 1. **Sign in with Google** and allow reading Gmail and Calendar. Optionally allow **Gmail drafts**
    and **adding approved events** (without them Fixture stays read-only).
-2. **Settings:** your hours for each weekday, buffer between meetings, notice, how far ahead, default
-   meeting length, and which events are Fixed, Protected or Flexible.
-3. **Dashboard:** two lists. **Needs you** has each email that still waits on your reply (labeled
-   by Gemini, minus any you already answered in the thread or dismissed, plus any the auto-drafter
-   couldn't handle, with the reason). **Draft reply** opens a tab that drafts a reply offering only
+2. **Setup (first sign-in only):** one page, before anything else. Your hours (the default is 9 AM-6 PM,
+   Monday to Friday, shown in your calendar's time zone), which recurring events must never move
+   (Fixture suggests titles that repeat on your calendar, like a class), and whether to put replies
+   in your Gmail drafts automatically. **Save and start** saves your rules and opens the dashboard;
+   later sign-ins go straight there. Change anything later in **Settings** (buffer, notice, how far
+   ahead, meeting length, and Fixed, Protected or Flexible events).
+3. **Dashboard:** two lists. **Needs you** has one row per thread that still waits on you: emails
+   Gemini says need your reply, scheduling threads at "Waiting on you", and any email the
+   auto-drafter couldn't handle, with the reason (minus any you already answered in the thread or
+   dismissed). When Fixture's reply is already in your Gmail drafts, the row's button is **Review
+   draft in Gmail**. Every row names the other person, never you, and dates are in your
+   calendar's time zone. Reasons are plain sentences (the labeling rules' ids are left out). **Draft reply** opens a tab that drafts a reply offering only
    times your calendar and rules allow (dinner, lunch, brunch or breakfast invitations only get
    times in that meal's window, cut from your hours), puts it in your Gmail drafts and opens it in
-   Gmail. You review it and send it yourself: **Fixture never sends email.** Your 20 newest emails,
+   Gmail (without the Gmail drafts permission it shows the checked text to copy instead). You review
+   it and send it yourself: **Fixture never sends email.** Your 20 newest emails,
    next events and Fixture's activity are folded below.
 4. With Gmail drafts allowed, new scheduling emails get a checked draft automatically every few
    minutes; **Check now** runs the check while you wait and shows when it last ran.
-5. **Scheduling threads** shows where each thread stands. When both sides agree on a time, click
-   **Review**, then **Add to my calendar** (no guests, no notifications).
+5. **Scheduling threads** shows where each thread stands and who it's with. **Details** opens the
+   tracker's view (it becomes **Hide**; **Check again** refreshes it). When both sides agree on a
+   time, click **Review and add to calendar**, then **Add to my calendar** (no guests, no
+   notifications). The event is titled for you, e.g. "Project check-in with Alex Kim", with the
+   place or service ("Zoom") the thread names.
 6. **Chat** about your own account: *"When am I free for 30 minutes this week?"*,
    *"Which scheduling threads are waiting on me?"*
+7. **Limits per account** on the clicks that call Gemini: 10 chat questions, 5 drafts and 10 thread
+   reviews a minute, and 200, 100 and 200 a day (`src/frontend/usage_limits.py`). Over one, the page
+   says when to try again (`429` with `Retry-After`, code `rate_minute` or `rate_day`). The background
+   check has its own cap per run.
+8. **Delete my data** (bottom of Settings, behind a checkbox): deletes everything Fixture stored about
+   you (login, cached labels, rules, activity, tracked threads), revokes its access at Google and signs
+   you out. Drafts and events it already made stay in your account.
+
+**About** (`/about`) and **Privacy** (`/privacy`) need no sign-in: what Fixture does, what it never
+does, and what it stores.
 
 Details: [Draft reply](#draft-reply), [Gmail drafts](#gmail-drafts-auto-draft),
 [Your rules](#your-rules-settings-page), [Scheduling threads](#scheduling-threads-and-approval).
@@ -220,8 +213,8 @@ Every request and response shape: the [Data contract](#data-contract).
 
 - **Google sign-in is limited to test users.** The OAuth consent screen is in Testing mode: only
   listed test users can sign in, and their logins expire after about 7 days (sign in again).
-  Everyone else uses the demo mode. Publishing the app would need Google's verification of the
-  Gmail and Calendar permissions.
+  Opening it to everyone needs Google's verification of the Gmail and Calendar permissions (restricted
+  scopes, so a security assessment too), a domain we own and a privacy contact address.
 - **The hostname is a placeholder.** `<IP>.sslip.io` depends on a free third-party DNS service, the
   certificate takes up to an hour after the first deploy, and a new cluster gets a new IP, so a new
   hostname and redirect URI. If Google refuses the sslip.io name as a redirect URI, use a domain
@@ -241,11 +234,11 @@ Every request and response shape: the [Data contract](#data-contract).
 - **The web app and ChromaDB don't scale out.** Each keeps its data on a single-node disk (SQLite,
   the vector index), so they run one replica each; the other five services scale.
 - **Cost.** The cluster costs about $3 a day while it runs, plus Gemini calls (about $0.003 per
-  classified email, about a cent per chat answer). The demo chat is public, so it is rate limited
-  (10 questions a minute and 100 a day per IP address, 2,000 Gemini calls a day in all; see
-  [Usage](#demo-mode-no-sign-in)). Visitors who share one address, such as a venue's Wi-Fi, share
-  the per-address limits; raise them in the ConfigMap for an event. Tear the cluster down after the course
-  (`deploy/teardown.sh --yes`).
+  classified email, about a cent per chat answer). Each account's chat questions, drafts and thread
+  reviews are limited per minute and per day ([Usage](#your-account)); the counts are in memory, so a
+  restart of the web app resets them. Tear the cluster down after the course (`deploy/teardown.sh --yes`).
+- **A deploy takes the web app down for about a minute.** It runs as one pod on a single-node disk
+  (`Recreate`), so the old pod stops before the new one starts.
 - **Fixture never sends email or invites anyone**, by design: you send the drafts yourself, and
   approved events are added without guests.
 
@@ -269,7 +262,8 @@ src/
   ingest/      validates and deduplicates generated email threads
   preprocess/  cleans threads into one record per message
   rag/         embeds messages and threads with Vertex AI into ChromaDB (one-shot job)
-  api/         HTTP API: health check and search (one user's messages, with thread context)
+  api/         HTTP API: health check and search (one user's messages, with thread context); the
+               chat service's demo mode uses it, the web app no longer does
   classifier/  labels one email with Gemini (label, needs_response, reason)
   drafter/     drafts a calendar-aware reply to one email; every time in it is checked in code; owns the
                rules format (defaults and validation), stores nothing
@@ -278,10 +272,11 @@ src/
   chat/        answers questions about the user's emails and schedule: Gemini picks tools, code computes
                every fact, and a grounding check rejects any date or time no tool result named; stores nothing
   pipeline/    the Vertex AI pipeline (data, held-out evaluation, the ML gate, classifier deploy) and its trigger
-  frontend/    web app: Google sign-in, dashboard with live email labels, Draft reply and Fixture's Gmail
-               drafts, each scheduling thread's stage and agreed meetings to approve, a settings page for
-               each user's rules, a background check that stages checked replies in Gmail drafts (never
-               sends) and tracks threads, and a chat page (which replaced the search page)
+  frontend/    web app: Google sign-in, a one-time setup page, dashboard with live email labels, Draft reply
+               and Fixture's Gmail drafts, each scheduling thread's stage and agreed meetings to approve, a
+               settings page for each user's rules (and Delete my data), a background check that stages
+               checked replies in Gmail drafts (never sends) and tracks threads, a chat page about the
+               user's own account, and per-account usage limits
 ```
 
 eval-v1 is frozen at tag eval-v1. Never used for tuning. Rule changes create eval-v1.1: `data/eval/v1.1/` is eval-v1 under labeling rules v1.5 (one answer changed).
@@ -413,8 +408,8 @@ calendar's time zone, and your recent emails with the sender (the last ~10 other
 with read-only permissions. It sends them, with the email's cached label and
 [your rules](#your-rules-settings-page), to the [drafter](src/drafter/README.md), which:
 
-- computes the times you can offer **in code** from your busy times and rules (by default 8 AM-8
-  PM every day, 24 hours' notice, 15 minutes around busy events, 30-minute meetings unless the
+- computes the times you can offer **in code** from your busy times and rules (by default 9 AM-6
+  PM Monday to Friday, 24 hours' notice, 15 minutes around busy events, 30-minute meetings unless the
   email says otherwise, 14 days ahead; busy events are never offered, whatever their tier),
 - picks the 5 most relevant past emails with `gemini-embedding-001`,
 - asks Gemini for one reply in JSON: offer 2-3 times on different days, accept one of the
@@ -427,7 +422,8 @@ with read-only permissions. It sends them, with the email's cached label and
 The tab (`/draft/<thread>/<email>`, [`static/draft.js`](src/frontend/static/draft.js)) then puts
 the checked reply into your Gmail drafts, replying in the thread (`POST /api/draft-reply/save`;
 needs the Gmail drafts permission), and opens the thread in Gmail with the draft waiting: edit it
-and send it yourself. Like the [background check](#gmail-drafts-auto-draft) it never sends, never
+and send it yourself. Without that permission, the tab shows the checked reply with **Copy** and
+**Open in Gmail** buttons and a link to allow Gmail drafts. Like the [background check](#gmail-drafts-auto-draft) it never sends, never
 adds a second draft to a thread (if one exists, the tab just opens it), refuses if a newer message
 arrived, and records the draft so the background check follows it up and never drafts that email
 again. When Fixture can't draft a reply, the tab says why instead: no reply needed, the checks
@@ -463,6 +459,7 @@ turned on** (never older email), oldest first:
 | no free time fits your rules | **needs your attention** with the reason, plus events you could move (open Draft reply); nothing in Gmail |
 | the draft failed its checks twice | **needs your attention**, naming the failed checks; nothing in Gmail |
 | the classifier, drafter, Gemini or Gmail is down | tried again on the next check, 3 tries in all, then needs your attention |
+| the classifier still can't label it on the 3rd try, and its subject and first lines have no scheduling words | **skipped** (some long receipts time Gemini out every time; they don't belong in Needs you) |
 
 Each email is claimed in `data/fixture.db` before any work starts (an insert only one caller can
 win), so **no email is ever drafted twice**, even with two checks at once or after signing in again.
@@ -525,9 +522,15 @@ the background check, follows them, and the drafter's checker enforces them in c
 
 The drafter checks the rules ([`POST /rules/validate`](src/drafter/README.md#rules)) and the page
 shows every problem next to its field; nothing is saved until they're valid. Your rules are kept
-in `data/fixture.db` (per account, kept when you sign out; **Reset to defaults** deletes them)
-and sent with every draft request. Each draft records its `rules_version` (`2.0+<hash>` for your
-rules), shown in Fixture activity.
+in `data/fixture.db` (per account, kept when you sign out; **Reset to defaults** deletes them, and
+**Delete my data** deletes everything) and sent with every draft request. Each draft records its
+`rules_version` (`2.1+<hash>` for your rules), shown in Fixture activity.
+
+The first time you sign in, a **setup page** (`/setup`) comes before everything else: your hours
+(from the defaults, in your calendar's time zone), Fixed keywords (with suggestions from titles that
+repeat on your calendar) and the auto-draft switch. Saving it records that setup is done (table
+`setup_done`); until then the dashboard and settings redirect to it, and the background check skips
+the account. Users who had saved rules before setup existed count as set up.
 
 The same rules apply to a meeting **both sides already agreed** before Fixture offers to add it to
 your calendar ([Scheduling threads](#scheduling-threads-and-approval)): your hours and the buffer
@@ -558,7 +561,9 @@ It never writes anything to Google.
 
 **Adding the meeting: only after you approve it.** On a **Time agreed** thread, click **Review and
 add to calendar**. Fixture tracks the thread again with fresh Gmail and Calendar data and shows the
-event exactly as it would be added: title, time, place, and who would *not* be invited. If the time
+event exactly as it would be added: title ("Project check-in with Alex Kim"), time, place (a room, a
+link, or the service the thread names, such as "Zoom") and who it's with, said once: no one is
+invited. The checks fold into one line ("✓ 9 checks passed") that opens to the list. If the time
 breaks your notice or how-far-ahead rule, you tick a box to confirm. **Add to my calendar** then:
 
 - checks once more with fresh data, and adds nothing if the thread or your calendar changed, the
@@ -768,7 +773,7 @@ nothing; the web app gathers the signed-in user's data and sends it with each re
 
 | Mode | Who | Tools offered |
 |---|---|---|
-| `demo` | anyone, no sign-in | `search_emails` over one fake demo mailbox (through the api's `POST /search`) |
+| `demo` | the service only: the web app no longer offers it (removed Dec 14, 2026) | `search_emails` over one fake demo mailbox (through the api's `POST /search`) |
 | `account` | the signed-in user | `search_emails` over the recent inbox emails the web app sent, `list_events`, `find_free_times`, `scheduling_threads` |
 
 - `GET /health` → `{"status": "ok", "model": "gemini-3.8-flash"}`.
@@ -811,7 +816,7 @@ nothing; the web app gathers the signed-in user's data and sends it with each re
   ```
 
   - `gemini_calls`: how many Gemini calls the answer made, the grounding retry included (added in MS5;
-    the web app counts them against the public demo's daily budget and never shows them).
+    the web app used it for the public demo's daily budget, since removed, and never shows it).
   - `sources`: what the reply relied on, from the tool results (never invented by the model), at most 10.
     `kind` is `email`, `event`, `free_time` or `thread`. `id` and `thread_id` are present for emails and
     threads (`null` otherwise); the web app turns a thread id into a Gmail link in account mode.
@@ -852,6 +857,7 @@ Each user's scheduling rules, owned by the drafter (defaults in `src/drafter/rul
 - `weekly_hours`: all seven days; each a 24-hour `start`/`end` window in the user's calendar time zone (`end` may be `"24:00"`) or `null` for no meetings that day.
 - `buffer_minutes` (0-180) applies around Fixed and Protected events only; `min_notice_hours` (0-336); `horizon_days` (1-60); `default_meeting_minutes` (10-240); `slot_step_minutes` (5-120, not on the settings page).
 - `event_tiers`: keywords (lowercase, whole words or phrases, at most 30 per tier and 40 characters each, each in one tier only) matched against event titles; the strictest matching tier wins; `default` is the tier of everything else. Busy events are never offered whatever their tier (in code).
-- `rules_version`: `"2.0"` for the defaults, else `"2.0+"` and 8 hex characters of the sha256 of the canonical rules (what `POST /rules/validate` returns as `rules`). The same rules always give the same version. A change to the format bumps the major version.
+- Defaults (version `2.1`, since Dec 14, 2026): 9:00-18:00 Monday to Friday, no weekends, 15-minute buffer, 24 hours' notice, 14 days ahead, 30-minute meetings (version `2.0` was 8:00-20:00 every day).
+- `rules_version`: `"2.1"` for the defaults, else `"2.1+"` and 8 hex characters of the sha256 of the canonical rules (what `POST /rules/validate` returns as `rules`). The same rules always give the same version. A change to the format bumps the major version; a change to the defaults bumps the minor one.
 
-Inside Docker, `rag` and `api` reach ChromaDB at `CHROMA_HOST=chromadb`, `CHROMA_PORT=8000`, the frontend reaches the API at `API_URL=http://api:8000`, the classifier at `CLASSIFIER_URL=http://classifier:8002`, the drafter at `DRAFTER_URL=http://drafter:8003` and the tracker at `TRACKER_URL=http://tracker:8004`, and the drafter reaches the classifier at `CLASSIFIER_URL=http://classifier:8002`.
+Inside Docker, `rag` and `api` reach ChromaDB at `CHROMA_HOST=chromadb`, `CHROMA_PORT=8000`, the frontend reaches the classifier at `CLASSIFIER_URL=http://classifier:8002`, the drafter at `DRAFTER_URL=http://drafter:8003`, the tracker at `TRACKER_URL=http://tracker:8004` and the chat at `CHAT_URL=http://chat:8005`, and the drafter reaches the classifier at `CLASSIFIER_URL=http://classifier:8002`.

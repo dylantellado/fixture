@@ -14,6 +14,7 @@ Logs hold Gmail message ids, labels and timing only, never email text.
 """
 
 import logging
+import re
 import threading
 import time
 from concurrent.futures import Future, ThreadPoolExecutor, wait
@@ -23,7 +24,7 @@ from google.oauth2.credentials import Credentials
 import classifier_client
 import cleaning
 import google_data
-from api_client import LABELS
+from labels import LABELS
 from classification_cache import ClassificationCache
 
 log = logging.getLogger("fixture.labels")
@@ -81,7 +82,38 @@ def label_emails(creds: Credentials, emails: list[dict], cache: ClassificationCa
 
 def _done(result: dict) -> dict:
     return {"state": "done", "label": result["label"], "label_name": LABELS.get(result["label"], result["label"]),
-            "needs_response": bool(result["needs_response"]), "reason": result["reason"]}
+            "needs_response": bool(result["needs_response"]), "reason": plain_reason(result["reason"])}
+
+
+# The classifier names the labeling rules it used (docs/data/labeling_rules.md), e.g.
+# "D6, E2, NR4: automated promotional email." Rule ids mean nothing to the user, so the dashboard
+# shows "Automated promotional email." The cache keeps the classifier's words as they were.
+_RULE = r"(?:NR|[A-Z])\d{1,2}[a-z]?|PR"
+_RULES = rf"(?:{_RULE})(?:\s*(?:,|/|&|\+|and)\s*(?:{_RULE}))*"  # "D6, E2, NR4", "E1/E2", "D2 and PR"
+# Only where the classifier puts them, so "Q4 planning" or "an E3 badge" mid-sentence stay as written.
+_RULE_SPOTS = [
+    re.compile(rf"^\s*{_RULES}\s*\.?\s*$"),                             # nothing but rule ids
+    re.compile(rf"^\s*{_RULES}\s*[:;.\-–—]\s*"),                     # "D6, E2, NR4: ..." at the start
+    re.compile(rf"\s*\(\s*(?:(?i:rules?|see)\s+)?{_RULES}\s*\)"),       # "... (D2) ..."
+    re.compile(rf"\s*[;,\-–—]\s*{_RULES}\s*\.?\s*$"),                   # "...; NR1." at the end
+    re.compile(rf"\b(?i:per|rules?)\s+{_RULES}\b,?\s*"),                 # "per E14, ..."
+]
+
+
+def plain_reason(reason: str) -> str:
+    """The classifier's reason without its rule ids, as one tidy sentence."""
+    text = reason or ""
+    for spot in _RULE_SPOTS:
+        text = spot.sub(" ", text)
+    text = re.sub(r"\(\s*\)", "", text)                    # "()" left by "(E3)"
+    text = re.sub(r"\s*[,;:]\s*(?=[.!?]|$)", "", text)      # "times; ." -> "times."
+    text = re.sub(r"\s+([.,;:!?])", r"\1", text)            # "times ." -> "times."
+    text = re.sub(r"\s{2,}", " ", text).strip()
+    text = re.sub(r"^[\s,;:.\-–—/&+]+", "", text)           # ", , : automated..." -> "automated..."
+    if not text:
+        return ""
+    text = text[0].upper() + text[1:]
+    return text if text[-1] in ".!?" else text + "."
 
 
 def _set(email: dict, ai: dict) -> None:

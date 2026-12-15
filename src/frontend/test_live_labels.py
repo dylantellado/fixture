@@ -302,7 +302,8 @@ def test_dashboard_shows_gemini_labels(dashboard, classifier):
     main.label_cache.save(address, emails[1]["id"], answer(label="none", needs_response=False))
     page = browser.get("/").text
     assert "Gemini gemini-test, labeling rules v1.2" in page
-    assert 'class="label-chip label-new_request" title="D1: asks to meet; NR1."' in page  # reason on hover
+    # The reason on hover, without the labeling rules' ids ("D1: asks to meet; NR1.").
+    assert 'class="label-chip label-new_request" title="Asks to meet."' in page
     assert "Needs response</span>" in page and 'data-filter="needs-response"' in page
     assert "Not scheduling" in page  # the cached one
     assert [c["message_id"] for c in classifier] == [emails[0]["id"]]  # only the uncached one
@@ -352,3 +353,16 @@ def test_unreachable_classifier_raises_classifier_unavailable(monkeypatch):
         classifier_client.health()
     with pytest.raises(classifier_client.ClassifierUnavailable):
         classifier_client.classify([{"from": "a@example.com", "body": "hi"}], 0)
+
+
+@pytest.mark.parametrize("reason, shown", [
+    ("D6, E2, NR4: automated promotional email.", "Automated promotional email."),
+    ("D2, PR: offers two specific times; NR1.", "Offers two specific times."),
+    ("Offers two times (D2) for next week; NR1.", "Offers two times for next week."),
+    ("Per E14, restates the agreed time.", "Restates the agreed time."),
+    ("Automated receipt (rules E2, NR4).", "Automated receipt."),
+    ("Plans for Q4 offsite, asks for times", "Plans for Q4 offsite, asks for times."),  # not a rule id there
+    ("NR4", ""),
+])
+def test_reasons_are_shown_without_rule_ids(reason, shown):
+    assert live_labels.plain_reason(reason) == shown

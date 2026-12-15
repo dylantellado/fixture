@@ -3,7 +3,7 @@
 import pytest
 
 from api_client import ApiUnavailable, UnknownMailbox
-from conftest import FakeSearchApi, account_request, demo_request
+from conftest import FakeSearchApi, account_request, demo_request, every_day_8_to_8
 from schemas import ChatRequest
 from tools import TOOLS_BY_MODE, Toolbox, email_date, sender_name
 
@@ -101,7 +101,7 @@ def test_list_events_rejects_bad_ranges(args):
 # --- find_free_times ----------------------------------------------------------------------------
 
 def test_free_times_follow_the_rules_and_never_include_a_busy_event():
-    result = box(account_request()).run("find_free_times", {"start_date": "2026-12-03", "end_date": "2026-12-04"})
+    result = box(every_day_8_to_8(account_request())).run("find_free_times", {"start_date": "2026-12-03", "end_date": "2026-12-04"})
     data = result.data
     # Thu: 24 h notice -> nothing before 4 PM. Fri: soccer 4-6 PM with a 15-minute buffer.
     assert data["free_windows"] == ["Thu, Dec 3, 4:00–8:00 PM EST", "Fri, Dec 4, 8:00 AM–3:45 PM EST",
@@ -143,7 +143,7 @@ def test_free_times_with_invalid_rules_tell_the_model():
 
 
 def test_many_free_windows_are_capped():
-    result = box(account_request()).run("find_free_times", {"start_date": "2026-12-02", "end_date": "2026-12-31"})
+    result = box(every_day_8_to_8(account_request())).run("find_free_times", {"start_date": "2026-12-02", "end_date": "2026-12-31"})
     # Dec 3 .. Dec 16 (busy_until): 14 days, Fri split in two by soccer.
     assert len(result.data["free_windows"]) == 15 and result.data["free_windows"][-1] == "Wed, Dec 16, 8:00 AM–4:00 PM EST"
     result = box(account_request(now="2026-12-01T08:00:00-05:00", schedule={

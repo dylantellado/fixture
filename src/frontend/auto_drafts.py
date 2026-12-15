@@ -27,6 +27,13 @@ each user, check_user():
            checks failed -> needs attention; nothing in Gmail
        - the classifier, the drafter, Gemini or Gmail down     -> retried on the next
                                                                   check, 3 tries in all
+       - the classifier still failing on the last try, and the email has no scheduling
+         words (subject and first lines)                       -> skipped, so a receipt that
+                                                                  times Gemini out isn't
+                                                                  put in front of the user
+
+Nothing runs for a user until they finished first-run setup (/setup, user_settings.py): Fixture
+never drafts under rules the user hasn't seen.
 
 After each user's check, track_user() follows their scheduling threads with the
 tracker (thread_tracking.py): it saves each thread's stage for the dashboard and
@@ -58,8 +65,8 @@ import gmail_writer
 import google_data
 import live_labels
 import thread_tracking
-from activity_store import ActivityStore
-from api_client import LABELS
+from activity_store import MAX_ATTEMPTS, ActivityStore
+from labels import LABELS
 from classification_cache import ClassificationCache, account_key
 from credential_store import CredentialStore
 from tracking_store import TrackingStore
@@ -139,13 +146,21 @@ def _lock_for(email: str) -> threading.Lock:
 
 
 def check_all(stores: Stores) -> None:
-    """One check for every signed-in user: auto-drafts, then thread tracking. One failure never stops the rest."""
+    """One check for every signed-in user who finished setup: auto-drafts, then thread tracking.
+    One failure never stops the rest."""
     for email in stores.credentials.emails():
-        for job, name in ((check_user, "auto-draft"), (track_user, "tracking")):
-            try:
-                job(stores, email)
-            except Exception as error:  # the type only: messages could carry details
-                log.warning("%s check failed account=%s error=%s", name, account_tag(email), type(error).__name__)
+        run_checks(stores, email)
+
+
+def run_checks(stores: Stores, email: str) -> None:
+    """Auto-drafts, then thread tracking, for one user; nothing until they finished first-run setup."""
+    if not stores.settings.setup_done(email):
+        return
+    for job, name in ((check_user, "auto-draft"), (track_user, "tracking")):
+        try:
+            job(stores, email)
+        except Exception as error:  # the type only: messages could carry details
+            log.warning("%s check failed account=%s error=%s", name, account_tag(email), type(error).__name__)
 
 
 def track_user(stores: Stores, email: str) -> dict | None:
@@ -292,6 +307,24 @@ def handle_new(stores: Stores, creds, email: str, since: datetime) -> dict:
     return dict(counts)
 
 
+def last_try(stores: Stores, email: str, message_id: str) -> bool:
+    """Is this the email's last try before it would go to "needs attention"? (claim() counts tries.)"""
+    row = stores.activity.get(email, message_id)
+    return row is not None and row["attempts"] >= MAX_ATTEMPTS
+
+
+# How much of a body the keyword check reads: the part a person sees first. A receipt's footer
+# ("Schedule a ride", "call us") shouldn't make it look like a scheduling email.
+KEYWORD_CHECK_CHARS = 600
+
+
+def looks_like_scheduling(message: dict) -> bool:
+    """The dashboard's keyword match (google_data.SCHEDULING_KEYWORDS) on the subject and the
+    start of the body: the fallback when the classifier can't label an email."""
+    text = f"{message.get('subject', '')} {(message.get('body') or '')[:KEYWORD_CHECK_CHARS]}"
+    return google_data.find_scheduling_keyword(text) is not None
+
+
 def classify(stores: Stores, creds, email: str, message_id: str, thread_id: str) -> dict:
     """The classifier's label for this email: the dashboard's cached one if current, else a new call."""
     version = classifier_client.health()["rules_version"]
@@ -345,6 +378,12 @@ def handle_email(stores: Stores, creds, email: str, user: dict, user_rules: dict
     try:
         label = classify(stores, creds, email, message_id, thread_id)
     except Exception:  # classifier down, Gmail error: classify_one logs the type
+        if last_try(stores, email, message_id) and not looks_like_scheduling(target):
+            # Some emails (long receipts, newsletters) time Gemini out every time. Rather than
+            # asking the user about each one, leave alone what doesn't even mention scheduling.
+            return done("skipped", "unlabeled_not_scheduling",
+                        f"Fixture couldn't label this email after {MAX_ATTEMPTS} tries, and it doesn't mention "
+                        "scheduling, so it left it alone.")
         return later("classifier_down", "The classifier couldn't be reached.")
     if not label["needs_response"]:
         name = LABELS.get(label["label"], label["label"]).lower()
@@ -438,8 +477,4 @@ class Watcher:
         return not job.is_alive()
 
     def _check_one(self, email: str) -> None:
-        for job, name in ((check_user, "auto-draft"), (track_user, "tracking")):
-            try:
-                job(self.stores, email)
-            except Exception as error:
-                log.warning("%s check failed account=%s error=%s", name, account_tag(email), type(error).__name__)
+        run_checks(self.stores, email)

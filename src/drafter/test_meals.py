@@ -6,7 +6,7 @@ import pytest
 
 import logs
 import meals
-from conftest import FakeGemini, base_request, offer_answer
+from conftest import FakeGemini, base_request, offer_answer, weekly
 from rules import WEEKDAYS, rules_for
 from test_main import post
 
@@ -49,7 +49,7 @@ def offered_lines(prompt):
 
 def test_a_dinner_invitation_offers_dinner_times():
     gemini = FakeGemini(offer_answer("S1", labels=["Tue, Nov 10, 5:30–7:00 PM EST"]))
-    request = base_request()
+    request = base_request(rules={"weekly_hours": weekly()})  # 8:00-20:00 every day: room for dinner
     request["thread"][0]["body"] = "Would you like to get dinner next week?"
     body = post(request, gemini).json()
     lines = offered_lines(gemini.calls[0]["user"])

@@ -1,7 +1,7 @@
 """The tool loop, the grounding retry and the code-built fallback (chat.py), with a fake Gemini."""
 
 import chat
-from conftest import FakeSearchApi, account_request, call, demo_request, text
+from conftest import FakeSearchApi, account_request, call, demo_request, every_day_8_to_8, text
 from gemini import ToolCall, Turn
 from schemas import ChatRequest
 
@@ -17,7 +17,7 @@ def run(request: dict, deps):
 def test_a_grounded_answer_after_one_tool(make_deps):
     deps = make_deps(call("find_free_times", **FREE_THU_FRI),
                      text("You're free Thu, Dec 3, 4:00–8:00 PM EST and Fri, Dec 4, 8:00 AM–3:45 PM EST."))
-    response, fields = run(account_request(), deps)
+    response, fields = run(every_day_8_to_8(account_request()), deps)
     assert response.grounded and response.reply.startswith("You're free Thu, Dec 3")
     assert response.tools_used == ["find_free_times"]
     assert [s.kind for s in response.sources] == ["free_time"] * 3
@@ -100,7 +100,7 @@ def test_an_ungrounded_answer_gets_one_retry_with_the_problem(make_deps):
     deps = make_deps(call("find_free_times", **FREE_THU_FRI),
                      text("You're free Thu, Dec 3 at 9:00 AM."),           # 9 AM is before the notice: invented
                      text("You're free Thu, Dec 3, 4:00–8:00 PM EST."))
-    response, fields = run(account_request(), deps)
+    response, fields = run(every_day_8_to_8(account_request()), deps)
     assert response.grounded and response.reply == "You're free Thu, Dec 3, 4:00–8:00 PM EST."
     assert fields["grounding_retry"] is True and fields["ungrounded_count"] == 1
     feedback = deps.gemini.calls[2]["history"][-1]

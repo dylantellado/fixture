@@ -1,4 +1,5 @@
-"""Each user's settings, in data/fixture.db: their scheduling rules and the auto-draft switch.
+"""Each user's settings, in data/fixture.db: their scheduling rules, the auto-draft switch,
+and whether they finished first-run setup.
 
 Rows are keyed by the account (sha256 of the lowercased email, as in
 classification_cache.py), never the address.
@@ -18,7 +19,14 @@ auto_draft: whether Fixture stages replies in this user's Gmail.
                  Fixture only drafts replies to email that arrived after it, so
                  turning it on (or signing in again) never drafts old email.
   last_check_at  when the background check last ran for this user
-The background check runs for a user only when all three are set and a login is stored.
+The background check runs for a user only when all three are set, a login is stored,
+and the user finished setup.
+
+setup_done: when the user finished first-run setup (/setup: they confirmed their hours and
+which events can never move). Until then the dashboard sends them to /setup and the
+background check does nothing for them, so Fixture never drafts a reply under rules the
+user didn't see. It's asked once per account, ever: kept on sign-out and on "Reset to
+defaults". Accounts that saved rules before setup existed count as set up.
 """
 
 import json
@@ -61,6 +69,16 @@ class UserSettings:
                 )
                 """
             )
+            db.execute(
+                """
+                CREATE TABLE IF NOT EXISTS setup_done (
+                    account      TEXT PRIMARY KEY,
+                    completed_at TEXT NOT NULL
+                )
+                """
+            )
+            # Accounts that saved their rules before first-run setup existed have already set them.
+            db.execute("INSERT OR IGNORE INTO setup_done SELECT account, updated_at FROM user_rules")
 
     @contextmanager
     def _connect(self):
@@ -92,6 +110,24 @@ class UserSettings:
     def delete_rules(self, email: str) -> None:
         with self._connect() as db:
             db.execute("DELETE FROM user_rules WHERE account = ?", (account_key(email),))
+
+    # --- First-run setup -------------------------------------------------------------------
+
+    def setup_done(self, email: str) -> bool:
+        """Whether this user finished first-run setup (/setup)."""
+        with self._connect() as db:
+            return db.execute("SELECT 1 FROM setup_done WHERE account = ?",
+                              (account_key(email),)).fetchone() is not None
+
+    def finish_setup(self, email: str) -> None:
+        with self._connect() as db:
+            db.execute("INSERT OR IGNORE INTO setup_done VALUES (?, ?)", (account_key(email), _now()))
+
+    def delete_account(self, email: str) -> None:
+        """Remove this account's rules, auto-draft switch and setup record ("Delete my data")."""
+        with self._connect() as db:
+            for table in ("user_rules", "auto_draft", "setup_done"):
+                db.execute(f"DELETE FROM {table} WHERE account = ?", (account_key(email),))
 
     # --- Auto-draft switch --------------------------------------------------------------
 

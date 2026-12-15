@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from google_data import event_start, find_scheduling_keyword, format_email, format_event
+from google_data import event_start, find_scheduling_keyword, format_email, format_event, localize_dates
 
 
 def test_timed_event():
@@ -50,10 +50,43 @@ def test_email_with_display_name():
         "subject": "Interview times",
         "date": "Wed, Oct 7",
         "received": received.astimezone().isoformat(),
+        "received_ms": int(received.timestamp() * 1000),
+        "sent": False,
+        "to": "",
         "unread": True,
         "snippet": "",
         "scheduling_match": "interview",
     }
+
+
+def test_an_email_the_user_sent_says_who_it_went_to():
+    message = {"internalDate": "0", "labelIds": ["SENT"], "payload": {"headers": [
+        {"name": "From", "value": "Me <me@example.com>"}, {"name": "To", "value": "Alex Kim <alex@example.com>, b@x.com"}]}}
+    result = format_email(message)
+    assert result["sent"] is True and result["to"] == "Alex Kim"
+
+
+def at(text):
+    return int(datetime.fromisoformat(text).timestamp() * 1000)
+
+
+def test_dates_are_shown_in_the_users_time_zone():
+    """9:30 PM in New York is already tomorrow in UTC, where the server runs."""
+    now = datetime.fromisoformat("2026-12-14T23:00:00-05:00")
+    emails = [{"received_ms": at("2026-12-14T21:30:00-05:00"), "date": "Tue, Dec 15"},
+              {"received_ms": at("2026-12-13T08:00:00-05:00"), "date": "Sun, Dec 13"},
+              {"received_ms": at("2026-12-10T12:00:00-05:00"), "date": "x"},
+              {"received_ms": at("2025-12-14T12:00:00-05:00"), "date": "x"},
+              {"date": "kept"}]  # no received_ms: left alone
+    localize_dates(emails, "America/New_York", now=now)
+    assert [e["date"] for e in emails] == ["9:30 PM", "Yesterday", "Thu, Dec 10", "Dec 14, 2025", "kept"]
+
+
+def test_an_unknown_time_zone_leaves_dates_alone():
+    emails = [{"received_ms": at("2026-12-14T21:30:00-05:00"), "date": "Tue, Dec 15"}]
+    localize_dates(emails, "Not/AZone")
+    localize_dates(emails, None)
+    assert emails[0]["date"] == "Tue, Dec 15"
 
 
 def test_email_missing_headers():

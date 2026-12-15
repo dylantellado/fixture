@@ -14,8 +14,9 @@ import httpx
 # Where the drafter runs. Docker sets DRAFTER_URL=http://drafter:8003.
 DRAFTER_URL = os.environ.get("DRAFTER_URL", "http://localhost:8003")
 
-# Gemini, maybe a retry, and maybe a classifier call: allow up to two minutes.
-DRAFT_TIMEOUT = 120
+# Gemini, maybe a retry, and maybe a classifier call (which alone can take classifier_client's
+# CLASSIFY_TIMEOUT): allow just under the load balancer's 180 s (deploy/k8s/frontend.yaml).
+DRAFT_TIMEOUT = 170
 RULES_TIMEOUT = 10  # the rules endpoints call no model
 DEFAULTS_CACHE_SECONDS = 300  # the default rules change only with a drafter release
 

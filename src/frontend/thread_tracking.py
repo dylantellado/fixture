@@ -45,7 +45,7 @@ import calendar_writer
 import google_data
 import track_inputs
 import tracker_client
-from api_client import LABELS
+from labels import LABELS
 from classification_cache import account_key
 
 log = logging.getLogger("fixture.tracking")
@@ -270,10 +270,17 @@ def _drop(email: str, thread_id: str) -> None:
 
 
 def event_preview(event: dict, result: dict) -> dict:
-    """What the user approves: exactly what goes on the calendar (calendar_writer.private_event)."""
+    """What the user approves: exactly what goes on the calendar (calendar_writer.private_event).
+
+    description is the event's whole description, as it will be saved; details is the part that
+    came from the thread (a video link or phone number), and with is who the meeting is with,
+    so the panel can show them without repeating Fixture's "no one was invited" line.
+    """
     body = calendar_writer.private_event(event)
     return {"title": body.get("summary", ""), "when": (result.get("meeting_time") or {}).get("label", ""),
             "location": body.get("location", ""), "description": body.get("description", ""),
+            "details": [line for line in (event.get("description") or "").splitlines() if line.strip()],
+            "with": [a.get("displayName") or a.get("email", "") for a in event.get("attendees", [])],
             "not_invited": [a.get("displayName") or a.get("email", "") for a in event.get("attendees", [])]}
 
 

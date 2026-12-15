@@ -255,3 +255,22 @@ def test_same_file_as_the_drafters_copy():
     drafter = here.parent / "drafter" / "classifier_client.py"
     assert (here / "classifier_client.py").read_text() == drafter.read_text(), \
         "change src/frontend/classifier_client.py and src/drafter/classifier_client.py together"
+
+
+def test_waits_longer_than_the_classifier_can_take():
+    """The classifier retries Gemini (src/classifier/gemini.py). If this client gives up first, the
+    classifier keeps calling Gemini for nothing and the email is counted as a failure: that put
+    receipts in "Needs you" after three timed-out tries. Read its limits from its source."""
+    import re
+    from pathlib import Path
+
+    import drafter_client
+
+    source = (Path(__file__).resolve().parent.parent / "classifier" / "gemini.py").read_text()
+    attempts = int(re.search(r"^MAX_ATTEMPTS = (\d+)", source, re.M).group(1))
+    call_seconds = int(re.search(r"^CALL_TIMEOUT_MS = ([\d_]+)", source, re.M).group(1).replace("_", "")) / 1000
+    waits = sum(2 ** k + 0.5 for k in range(attempts - 1))  # 1, 2, 4 s, each plus up to 0.5 s of jitter
+    longest = attempts * call_seconds + waits
+    assert classifier_client.CLASSIFY_TIMEOUT > longest
+    assert drafter_client.DRAFT_TIMEOUT > classifier_client.CLASSIFY_TIMEOUT  # the drafter may call it too
+    assert drafter_client.DRAFT_TIMEOUT < 180  # the load balancer's timeout (deploy/k8s/frontend.yaml)

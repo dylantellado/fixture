@@ -85,6 +85,31 @@ def form_values(rules: dict) -> dict:
     }
 
 
+MAX_SUGGESTIONS = 8
+MAX_KEYWORD_CHARS = 40  # the drafter's limit (src/drafter/rules.py)
+
+
+def suggest_fixed(titles: list[str]) -> list[str]:
+    """Event titles worth offering as Fixed keywords on the setup page: the user's recurring events.
+
+    A title that appears at least twice in the coming weeks (a class, a practice, a shift) is
+    likely a commitment the user can't move. Titles too long for a keyword, or with a comma
+    (the form's separator), are left out. Most frequent first, at most MAX_SUGGESTIONS. The
+    titles come from the user's calendar and are only shown back to them: never sent or saved.
+    """
+    counts: dict[str, int] = {}
+    shown: dict[str, str] = {}  # lowercase -> how it was first written
+    for title in titles:
+        title = " ".join((title or "").split())
+        if not title or "," in title or len(title) > MAX_KEYWORD_CHARS or not re.search(r"\w", title):
+            continue
+        key = title.lower()
+        counts[key] = counts.get(key, 0) + 1
+        shown.setdefault(key, title)
+    recurring = sorted((key for key, n in counts.items() if n >= 2), key=lambda k: (-counts[k], k))
+    return [shown[key] for key in recurring[:MAX_SUGGESTIONS]]
+
+
 def errors_by_field(errors: list[dict]) -> dict[str, list[str]]:
     """The drafter's [{"field", "message"}] grouped by the form section they belong to.
 
