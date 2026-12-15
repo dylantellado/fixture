@@ -139,7 +139,7 @@ def test_page_signed_out_is_demo_only(monkeypatch, api):
     assert "Sign in</a> to ask about your own calendar" in page.text
     assert '<option value="user_01" selected>Priya Shah</option>' in page.text
     assert 'href="/chat" aria-current="page">Chat</a>' in page.text  # in the top bar
-    assert "Demo data · fake, generated mailboxes" in page.text
+    assert "Demo data · fictional mailboxes" in page.text
     config = json.loads(re.search(r'id="chat-config">(.*?)</script>', page.text).group(1))
     assert config["demo"]["user_01"] == main.EXAMPLE_QUESTIONS["user_01"]
 
@@ -149,7 +149,7 @@ def test_page_signed_in_starts_in_account_mode(monkeypatch, api):
     assert page.status_code == 200
     assert 'data-mode="account"' in page.text
     assert "My account" in page.text and "Demo mailbox" in page.text
-    assert "Your account · read-only, nothing saved" in page.text
+    assert "Your account · read-only" in page.text
     config = json.loads(re.search(r'id="chat-config">(.*?)</script>', page.text).group(1))
     assert config["account"] == main.ACCOUNT_QUESTIONS
 
@@ -166,14 +166,14 @@ def test_page_shows_a_friendly_error_when_the_api_is_down(monkeypatch):
     monkeypatch.setattr(api_client, "list_users", down)
     page = browser(monkeypatch, signed_in=False).get("/chat")
     assert page.status_code == 200
-    assert "Fixture API or its database can" in page.text
+    assert "available right now. Try again in a minute" in page.text
     assert "Traceback" not in page.text
 
 
 def test_page_says_when_no_mailbox_is_indexed(monkeypatch):
     monkeypatch.setattr(api_client, "list_users", lambda: [])
     page = browser(monkeypatch, signed_in=False).get("/chat")
-    assert "No demo mailboxes have been indexed yet" in page.text
+    assert "set up yet. Try again later" in page.text
 
 
 # --- POST /api/chat: demo mode --------------------------------------------------------------
@@ -203,7 +203,7 @@ def test_demo_unknown_mailbox(monkeypatch, api, chat_service):
     response = browser(monkeypatch, signed_in=False).post(
         "/api/chat", json={"mode": "demo", "mailbox": "user_99", "messages": [user_message()]})
     assert response.status_code == 400
-    assert "isn't indexed" in response.json()["error"]
+    assert "isn't available" in response.json()["error"]
     assert chat_service == []
 
 

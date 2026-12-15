@@ -128,7 +128,7 @@ def test_without_the_calendar_permission_the_dashboard_offers_to_allow_it(dashbo
     page = dashboard.get("/").text
     assert "Allow calendar events" in page and 'href="/auth/login"' in page
     assert "Calendar: read-only" not in page  # there's something to approve, so that shows instead
-    assert "It never changes your calendar." in page
+    assert "It never changes your calendar on its own." in page
 
 
 def test_tracking_script_never_uses_inner_html():

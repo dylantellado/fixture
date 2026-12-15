@@ -429,10 +429,10 @@ def test_dashboard_shows_the_button_only_when_a_reply_is_needed(browser, monkeyp
 
     monkeypatch.setattr(main.live_labels, "label_emails", fake_labels)
     page = browser.get("/").text
-    assert page.count('class="btn-draft"') == 1
-    assert 'href="/draft/t-needs1/needs1" target="_blank"' in page  # opens the draft tab
+    # Once in "Needs you" and once in the folded list of recent emails.
+    assert page.count('class="btn-draft"') == 2
+    assert page.count('href="/draft/t-needs1/needs1" target="_blank"') == 2  # opens the draft tab
     assert "/draft/t-fyi1/fyi1" not in page
-    assert "open one marked Needs response to draft a reply" in page
 
 
 def test_draft_tab_page_needs_sign_in():

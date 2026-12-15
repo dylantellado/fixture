@@ -146,9 +146,9 @@ def test_the_drafter_down_is_explained(browser, monkeypatch):
 
     monkeypatch.setattr(drafter_client, "rules_defaults", down)
     monkeypatch.setattr(drafter_client, "validate_rules", down)
-    assert "drafter service isn't reachable" in html.unescape(browser.get("/settings").text)
+    assert "can't load your rules right now" in html.unescape(browser.get("/settings").text)
     response = browser.post("/settings", data={"buffer_minutes": "5"})
-    assert response.status_code == 503 and "drafter service isn't reachable" in html.unescape(response.text)
+    assert response.status_code == 503 and "can't load your rules right now" in html.unescape(response.text)
     assert main.user_settings.rules(USER) is None
 
 
@@ -207,11 +207,11 @@ def dashboard(browser, monkeypatch):
 def test_dashboard_shows_drafts_attention_and_activity(dashboard, monkeypatch):
     monkeypatch.setattr(main, "AUTO_DRAFT_ON", True)  # as in the real app (tests turn the background check off)
     page = dashboard.get("/").text
-    assert "Gmail drafts" in page and "Check now" in page and "Pause" in page
-    assert "Needs your attention" in page and "Riley Chen" in page and "No free 30-minute time" in page
+    assert "Auto-drafts on" in page and "Check now" in page and "Pause" in page
+    assert "Needs you" in page and "Riley Chen" in page and "No free 30-minute time" in page
     assert 'action="/auto-drafts/dash-attn/dismiss"' in page
     assert 'href="/draft/t-dash-2/dash-attn"' in page  # Draft reply in Gmail right there
-    assert "Fixture activity" in page and "Offers 2 times from your calendar." in page and "rules v2.0" in page
+    assert "Fixture activity" in page and "Offers 2 times from your calendar." in page
     assert "Draft in Gmail" in page and "#all/t-dash-1" in page
 
 
@@ -219,7 +219,7 @@ def test_dismiss_takes_an_email_off_the_attention_list(dashboard):
     response = dashboard.post("/auto-drafts/dash-attn/dismiss", follow_redirects=False)
     assert response.headers["location"] == "/?notice=dismissed"
     assert main.activity.get(USER, "dash-attn")["status"] == "dismissed"
-    assert "Needs your attention" not in dashboard.get("/").text
+    assert 'action="/auto-drafts/dash-attn/dismiss"' not in dashboard.get("/").text
 
 
 def test_dashboard_without_the_permission_offers_to_allow_it(dashboard, monkeypatch):
@@ -298,3 +298,41 @@ def test_without_drafts_fixture_stays_read_only(monkeypatch):
 def test_reading_calendar_and_gmail_is_still_required(monkeypatch):
     response = sign_in(monkeypatch, ["openid", auto_drafts.DRAFT_SCOPE])
     assert response.headers["location"] == "/?error=scopes"
+
+
+def test_needs_you_lists_each_email_once_and_leaves_out_answered_and_tracked_ones():
+    account = "needs-you@example.com"
+    main.activity.claim(account, "closed", "t-closed")
+    main.activity.finish(account, "closed", "dismissed", "dismissed", "x")
+    attention = [{"message_id": "attn", "thread_id": "t-attn", "sender": "Ana", "subject": "Lunch?",
+                  "reason": "No free time.", "when": "1 h ago", "gmail_url": "g"}]
+
+    def email(i, needs=True, **extra):
+        return {"id": i, "thread_id": f"t-{i}", "sender": i, "subject": "s", "date": "Tue", "needs_response": needs,
+                "ai": {"reason": f"why {i}"}, **extra}
+    inbox = [email("attn"), email("new"), email("fyi", needs=False), email("closed"), email("tracked"),
+             email("drafted", gmail_draft_url="https://mail.google.com/x")]
+    rows = main.needs_you(account, inbox, attention, [{"thread_id": "t-tracked"}])
+    assert [r["id"] for r in rows] == ["attn", "new", "drafted"]
+    assert rows[0]["why"] == "No free time."         # the auto-drafter's reason, once
+    assert rows[1]["why"] == "why new" and rows[1]["draft_url"] is None
+    assert rows[2]["draft_url"] == "https://mail.google.com/x"
+
+
+def test_an_answered_email_leaves_the_dashboard(dashboard, monkeypatch):
+    monkeypatch.setattr(google_data, "fetch_emails", lambda creds: [
+        {"id": "dash-answered", "thread_id": "t-dash-3", "sender": "Sam", "address": "s@example.com",
+         "subject": "Dinner?", "date": "Tue, Nov 10", "unread": False, "snippet": "...", "scheduling_match": None}])
+    monkeypatch.setattr(google_data, "replied_to", lambda creds, messages: {"dash-attn", "dash-answered"})
+    page = dashboard.get("/").text
+    assert 'action="/auto-drafts/dash-attn/dismiss"' not in page
+    assert main.activity.get(USER, "dash-attn")["status"] == "resolved"
+    assert ">Replied</span>" in page and "Needs response</span>" not in page
+
+
+def test_dismiss_works_on_an_email_the_auto_drafter_never_saw(dashboard):
+    response = dashboard.post("/auto-drafts/dash-new/dismiss", data={"thread_id": "t-dash-new"},
+                              follow_redirects=False)
+    assert response.headers["location"] == "/?notice=dismissed"
+    assert main.activity.get(USER, "dash-new")["status"] == "dismissed"
+    main.activity.finish(USER, "dash-new", "dismissed", "x", "x")

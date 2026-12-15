@@ -7,16 +7,13 @@
   <section class="page-head">
     <div>
       <h1>Ask about your schedule</h1>
-      <p class="muted">
-        Ask in plain words. Fixture's tools look things up and compute free times in code, and each answer lists
-        what it relied on. A <span class="checked-inline">✓ Checked</span> answer only names dates and times found in that data.
-      </p>
+      <p class="muted">Your calendar, your inbox, and the threads Fixture follows, in plain words.</p>
     </div>
     {# Which data the answers come from; static/chat.js swaps it when the mode changes. #}
     <span class="demo-badge" id="chat-badge"
-          data-account="Your account · read-only, nothing saved"
-          data-demo="Demo data · fake, generated mailboxes">
-      {{ "Your account · read-only, nothing saved" if mode == "account" else "Demo data · fake, generated mailboxes" }}
+          data-account="Your account · read-only"
+          data-demo="Demo data · fictional mailboxes">
+      {{ "Your account · read-only" if mode == "account" else "Demo data · fictional mailboxes" }}
     </span>
   </section>
 
@@ -71,8 +68,8 @@
   </section>
 
   <p class="footnote">
-    Fixture keeps no copy of this conversation: it lives in this tab and is gone when you reload.
-    Account answers read your Calendar and Gmail read-only for each question. <a href="/about">How it works</a>
+    <span class="checked-inline">✓ Checked</span> answers only use dates and times found in your data. Nothing is saved.
+    <a href="/about">How it works</a>
   </p>
 </main>
 

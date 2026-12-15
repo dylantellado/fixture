@@ -98,7 +98,7 @@ def test_dashboard_and_top_bar_when_signed_in(monkeypatch, api):
     signed_in.cookies.set("session", TimestampSigner(os.environ["SESSION_SECRET"]).sign(session).decode())
 
     response = signed_in.get("/")
-    assert "Welcome, Test." in response.text
+    assert "Hi, Test." in response.text
     assert 'href="/" aria-current="page">Dashboard' in response.text
     assert 'href="/chat"' in response.text and 'href="/search"' not in response.text
 

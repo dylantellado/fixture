@@ -6,7 +6,7 @@
 <main class="dashboard settings">
   <section class="intro">
     <h1>Settings</h1>
-    <p class="muted">Every reply Fixture drafts follows your rules, and so does every meeting it asks you to approve for your calendar. They're checked in code, and a busy calendar event is never offered or booked over, whatever its tier. For a time both sides already agreed to, breaking your notice or how-far-ahead rule only asks you to confirm; your hours and buffers always block it.</p>
+    <p class="muted">Every reply and every meeting Fixture suggests follows these rules. A busy event is never offered or booked over.</p>
   </section>
 
   {% if notice %}<p class="notice" role="status">{{ notice }}</p>{% endif %}
@@ -30,9 +30,9 @@
         <div>
           <strong>Draft replies in Gmail automatically</strong>
           <p class="muted small">
-            {% if not auto.app_on %}Turned off for this copy of the app (AUTO_DRAFT=off in .env).
-            {% elif auto.active %}Turned on {{ auto.since | ago }}. Fixture drafts replies only to email that arrives while this is on, never to older email.
-            {% else %}Paused. Turning it on drafts replies to email that arrives from then on; email from while it was paused is skipped.{% endif %}
+            {% if not auto.app_on %}Not available on this copy of Fixture.
+            {% elif auto.active %}On since {{ auto.since | ago }}, for new email only.
+            {% else %}Paused. Turn it on to draft replies to new email from now on.{% endif %}
           </p>
         </div>
         <input type="hidden" name="enabled" value="{{ 'off' if auto.enabled else 'on' }}">
