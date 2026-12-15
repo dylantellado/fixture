@@ -2,34 +2,49 @@
 {% block body %}
 {% include "_nav.html" %}
 
-<main class="dashboard">
-  {# --- Hello, and one line on what Fixture is doing right now --- #}
-  <section class="intro intro-compact">
-    <h1>Hi, {{ user.name.split(' ')[0] }}.</h1>
-    <div class="status-row">
-      {% if not auto.can_draft %}<span class="status status-error"><span class="dot"></span>Gmail drafts: Not allowed yet</span>
-      {% elif not auto.app_on %}<span class="status status-muted"><span class="dot"></span>Auto-drafts: Off for this app</span>
-      {% elif auto.active %}<span class="status status-ok"><span class="dot"></span>Auto-drafts on</span>
-      {% else %}<span class="status status-muted"><span class="dot"></span>Auto-drafts paused</span>{% endif %}
-      {% if auto.can_draft and auto.app_on %}
-      <span class="muted small" title="Fixture checks every {{ auto.interval_minutes }} min">Last checked {{ auto.last_check or "not yet" }}</span>
-      {% if auto.active %}
-      <form method="post" action="/auto-drafts/check-now" data-busy="Checking…"><button type="submit" class="btn-ghost btn-small">Check now</button></form>
-      <form method="post" action="/settings/auto-draft">
-        <input type="hidden" name="enabled" value="off"><input type="hidden" name="back" value="/">
-        <button type="submit" class="btn-ghost btn-small">Pause</button>
-      </form>
-      {% else %}
-      <form method="post" action="/settings/auto-draft">
-        <input type="hidden" name="enabled" value="on"><input type="hidden" name="back" value="/">
-        <button type="submit" class="btn-primary btn-small">Turn on</button>
-      </form>
-      {% endif %}
-      {% endif %}
-      {% for label, data in [("Calendar", calendar), ("Gmail", inbox)] if data.error %}
-      <span class="status status-error"><span class="dot"></span>{{ label }} · Error</span>
-      {% endfor %}
+<main class="dashboard workspace">
+  <section class="welcome" data-zone="{{ calendar.timezone or '' }}">
+    <div>
+      <time id="local-date"></time>
+      <h1><span id="greeting" data-name="{{ user.name.split(' ')[0] }}">Hi, {{ user.name.split(' ')[0] }}.</span></h1>
+      <p>
+        {% if inbox.error %}Inbox unavailable{% else %}
+        <strong>{{ needs_you | length }}</strong> email{{ 's' if needs_you | length != 1 }} needing attention{% endif %}
+        · {% if calendar.error %}Calendar unavailable{% else %}
+        <span id="event-count">{{ calendar["items"] | length }} upcoming event{{ 's' if calendar["items"] | length != 1 }}</span>{% endif %}
+      </p>
+      {# Auto-drafts at a glance: when Fixture last checked, and Check now. #}
+      <div class="status-row welcome-status">
+        {% if not auto.can_draft %}<span class="status status-error"><span class="dot"></span>Gmail drafts: Not allowed yet</span>
+        {% elif not auto.app_on %}<span class="status status-muted"><span class="dot"></span>Auto-drafts: Off for this app</span>
+        {% elif auto.active %}<span class="status status-ok"><span class="dot"></span>Auto-drafts on</span>
+        {% else %}<span class="status status-muted"><span class="dot"></span>Auto-drafts paused</span>{% endif %}
+        {% if auto.can_draft and auto.app_on %}
+        <span class="muted small" title="Fixture checks every {{ auto.interval_minutes }} min">Last checked {{ auto.last_check or "not yet" }}</span>
+        {% if auto.active %}
+        <form method="post" action="/auto-drafts/check-now" data-busy="Checking…"><button type="submit" class="btn-ghost btn-small">Check now</button></form>
+        <form method="post" action="/settings/auto-draft">
+          <input type="hidden" name="enabled" value="off"><input type="hidden" name="back" value="/">
+          <button type="submit" class="btn-ghost btn-small">Pause</button>
+        </form>
+        {% else %}
+        <form method="post" action="/settings/auto-draft">
+          <input type="hidden" name="enabled" value="on"><input type="hidden" name="back" value="/">
+          <button type="submit" class="btn-primary btn-small">Turn on</button>
+        </form>
+        {% endif %}
+        {% endif %}
+        {% for label, data in [("Calendar", calendar), ("Gmail", inbox)] if data.error %}
+        <span class="status status-error"><span class="dot"></span>{{ label }} · Error</span>
+        {% endfor %}
+      </div>
     </div>
+    <a class="btn-primary" href="/chat">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+        <path d="M10 3Q11 12 19 13Q11 14 10 22Q9 14 1 13Q9 12 10 3ZM19 2v6M16 5h6"/>
+      </svg>
+      Ask Fixture
+    </a>
   </section>
 
   {% if notice %}<p class="notice" role="status">{{ notice }}</p>{% endif %}
@@ -48,8 +63,10 @@
   </section>
   {% endif %}
 
+  <div class="workspace-grid">
+  <div class="thread-column">
   {# --- 1. Needs you: emails that still need your reply, each with one main button --- #}
-  <section class="card">
+  <section class="card attention{{ ' caught-up' if not needs_you }}">
     <header class="card-head">
       <h2>Needs you</h2>
       <span class="count">{{ needs_you | length }}</span>
@@ -87,16 +104,33 @@
   <section class="card track-card">
     <header class="card-head">
       <h2>Scheduling threads</h2>
+      {% if tracking.threads %}
+      <button type="button" id="find-thread" aria-label="Search threads" aria-expanded="false" aria-controls="thread-search" hidden>
+        <svg width="18" height="18" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none" aria-hidden="true">
+          <circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/>
+        </svg>
+      </button>
+      {% endif %}
       {% if tracking.to_approve %}<span class="status status-ok"><span class="dot"></span>{{ tracking.to_approve }} to approve</span>
       {% else %}<span class="count">{{ tracking.threads | length }}</span>{% endif %}
     </header>
     {% if not tracking.threads %}
     <p class="empty">No scheduling threads yet. Fixture follows them here once you reply.</p>
     {% else %}
+    <input type="search" id="thread-search" aria-label="Search by name or subject" placeholder="Search names or subjects" hidden>
+    <div class="thread-tabs" role="group" aria-label="Filter scheduling threads" hidden>
+      {% for key, name in [('all','All threads'), ('waiting_on_me needs_review','Needs you'),
+                           ('waiting_on_them','Waiting'), ('time_agreed','Agreed'), ('stalled','Stalled'), ('booked','Booked')] %}
+      <button type="button" data-stages="{{ key }}" aria-pressed="{{ 'true' if loop.first else 'false' }}">{{ name }}</button>
+      {% endfor %}
+    </div>
+    <p id="no-threads" class="empty" role="status" hidden>No matching threads.</p>
     <ul class="list">
       {% for t in tracking.threads %}
       {% set draft_url = auto.drafted_threads.get(t.thread_id) if t.shown_stage == "waiting_on_me" else None %}
-      <li class="row track-row">
+      <li class="row track-row" data-stage="{{ t.shown_stage }}">
+        {% set names = (t.with or '').split() %}
+        <span class="monogram" aria-hidden="true">{{ names[0][:1] | upper if names }}{{ names[-1][:1] | upper if names | length > 1 }}</span>
         <span class="stage-chip stage-{{ t.shown_stage }}">{{ t.stage_name }}</span>
         <div class="what">
           <span class="title"><span class="with">{{ t.with }}</span>{% if t.subject %} · <span class="sub-inline">{{ t.subject }}</span>{% endif %}</span>
@@ -214,8 +248,16 @@
       {% endif %}
     </details>
 
-    <details class="card fold">
-      <summary class="card-head"><h2>Upcoming events</h2><span class="count">{{ calendar["items"] | length }}</span></summary>
+  </div>
+  </div>
+  <aside class="schedule-column">
+    <section class="card agenda">
+      <header class="card-head">
+        <h2 id="month">Upcoming events</h2>
+        <button type="button" class="link-btn" id="all-events" hidden>All upcoming</button>
+      </header>
+      <div class="week" role="group" aria-label="Filter upcoming events by date" hidden></div>
+      <p id="agenda-label" aria-live="polite" hidden></p>
       {% if calendar.calendars %}
       {# Which calendars are included: the ones checked in Google Calendar. #}
       <div class="legend">
@@ -234,7 +276,7 @@
       {% else %}
       <ul class="list">
         {% for e in calendar["items"] %}
-        <li class="row">
+        <li class="row" data-day="{{ e.day }}">
           <div class="when">
             <span class="day">{{ e.day }}</span>
             <span class="time">{{ e.time }}</span>
@@ -255,8 +297,10 @@
         </li>
         {% endfor %}
       </ul>
+      <p id="no-events" class="empty" hidden>No matching events in the upcoming list.</p>
       {% endif %}
-    </details>
+    </section>
+
 
   {% set STATUS_NAMES = {"drafted": "Drafted", "skipped": "Skipped", "needs_attention": "Needs attention",
                          "edited": "You edited", "sent": "Sent by you", "discarded": "Discarded",
@@ -284,11 +328,13 @@
     </ul>
     {% endif %}
     </details>
+  </aside>
   </div>
 
   <p class="footnote">Fixture reads your Gmail and Calendar, never sends email, and adds a meeting only after you approve it. <a href="/privacy">What it reads and keeps</a></p>
 </main>
 
+<script src="{{ url_for('static', path='dashboard.js') }}" defer></script>
 <script src="{{ url_for('static', path='tracking.js') }}" defer></script>
 <script>
   // Email filter: set data-filter on the list; CSS hides non-matching rows.

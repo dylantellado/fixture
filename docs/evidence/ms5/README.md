@@ -1,17 +1,19 @@
 # Milestone 5 evidence
 
 Proof that Fixture runs on GKE, scales, deploys from CI and only ships a classifier that passes the
-gate. **Status (2026-12-14):** the app is deployed; the files not ticked below are still to
-capture (order in [`docs/deployment.md`](../../deployment.md#first-deployment-in-order)). Commit
-each file here and tick the list. The no-sign-in demo chat was removed after the showcase (Dec 14,
-2026), so the chat evidence is now a signed-in test account, not a demo mailbox.
+gate. **Status (2026-12-14):** the app is live at https://34-107-217-80.sslip.io (first deployed
+2026-12-12, certificate Active 26 minutes later); the smoke test, the scaling demo, the certificate,
+the live chat and the QR code are captured. Still to capture: the console screenshots and a gate run.
+Order of the steps: [`docs/deployment.md`](../../deployment.md#first-deployment-in-order). The
+no-sign-in demo chat was removed after the showcase (Dec 14, 2026), so the chat evidence is a
+signed-in test account, not a demo mailbox.
 
 | | File | What it shows | How to make it |
 |---|---|---|---|
 | ☑ | `smoke_test.log` | The public app over HTTPS: `/health`, the sign-in, About and Privacy pages, the chat sending signed-out visitors to sign in, and the http→https redirect. The committed log is from Dec 13, before the demo was removed (it still shows a demo-mode answer); re-run it to match today's app | `deploy/smoke_test.sh https://<host>` |
-| ☐ | `scaling_demo.log` | Manual scaling up and down (`kubectl scale` tracker and drafter to 3 and back to 1, pods before, during and after) and the autoscalers on api and chat | `deploy/scaling_demo.sh` |
+| ☑ | `scaling_demo.log` | Manual scaling up and down (`kubectl scale` tracker and drafter to 3 and back to 1, pods before, during and after) and the autoscalers on api and chat | `deploy/scaling_demo.sh` |
 | ☐ | `gke_workloads.png` | GKE → Workloads, namespace `fixture`: the seven Deployments green and the `rag-index` Job completed | Cloud console screenshot |
-| ☐ | `ingress_certificate.png` | Network services → Load balancing (or `kubectl -n fixture describe managedcertificate fixture-cert`): the certificate `Active` for the sslip.io host | Cloud console screenshot or terminal |
+| ☑ | `ingress_certificate.log` | The certificate `Active` for the sslip.io host (expires 2027-03-12; Google renews it), the Ingress on the static IP, and an HTTPS request with a verified certificate | `kubectl -n fixture describe managedcertificate fixture-cert` (or a Network services → Load balancing screenshot) |
 | ☑ | `live_chat.png` | The deployed chat on the live URL, signed in as our test account (Dec 14): "When am I free for 30 minutes this week?" answered from its calendar, with **✓ Checked** and its 7 sources | Browser screenshot |
 | ☐ | `github_actions_deploy.png` | A push to `main` with all five jobs green (`lint`, `unit-tests`, `system-test`, `manifests`, `deploy`) | GitHub → Actions screenshot |
 | ☐ | `vertex_pipeline_gate.png` | The Vertex AI pipeline run: `assemble` → `ingest` → `preprocess` → `evaluate` → `validate` → `deploy-classifier`, all green | Vertex AI → Pipelines screenshot |

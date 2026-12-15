@@ -1,0 +1,132 @@
+# Fixture on GKE: manual scaling demo, 2026-12-14T04:42:24Z
+# cluster fixture-cluster (us-east1), namespace fixture, kubectl v1.32.2
+
+# Before: every Deployment, and the autoscalers on api and chat
+$ kubectl -n fixture get deployments
+NAME         READY   UP-TO-DATE   AVAILABLE   AGE
+api          1/1     1            1           29h
+chat         1/1     1            1           29h
+chromadb     1/1     1            1           29h
+classifier   1/1     1            1           29h
+drafter      1/1     1            1           29h
+frontend     1/1     1            1           29h
+tracker      1/1     1            1           29h
+
+$ kubectl -n fixture get hpa
+NAME   REFERENCE         TARGETS       MINPODS   MAXPODS   REPLICAS   AGE
+api    Deployment/api    cpu: 1%/70%   1         3         1          29h
+chat   Deployment/chat   cpu: 1%/70%   1         3         1          29h
+
+# Scale tracker UP to 3 replicas
+$ kubectl -n fixture scale deployment/tracker --replicas=3
+deployment.apps/tracker scaled
+
+$ kubectl -n fixture rollout status deployment/tracker --timeout=300s
+Waiting for deployment "tracker" rollout to finish: 1 of 3 updated replicas are available...
+Waiting for deployment "tracker" rollout to finish: 2 of 3 updated replicas are available...
+deployment "tracker" successfully rolled out
+
+$ kubectl -n fixture get pods -l app=tracker -o wide
+NAME                       READY   STATUS    RESTARTS   AGE     IP            NODE                                             NOMINATED NODE   READINESS GATES
+tracker-68bbb66f65-56dxt   1/1     Running   0          14s     10.68.0.37    gk3-fixture-cluster-nap-17yieuvc-ff47f91e-hc4d   <none>           <none>
+tracker-68bbb66f65-9npbh   1/1     Running   0          3m27s   10.68.1.136   gk3-fixture-cluster-nap-17yieuvc-9f9be9ba-xpw5   <none>           <none>
+tracker-68bbb66f65-qnfmr   1/1     Running   0          14s     10.68.1.137   gk3-fixture-cluster-nap-17yieuvc-9f9be9ba-xpw5   <none>           <none>
+
+# The Service now spreads requests over all 3 pods:
+$ kubectl -n fixture get endpointslices -l kubernetes.io/service-name=tracker
+NAME            ADDRESSTYPE   PORTS   ENDPOINTS                            AGE
+tracker-p42mw   IPv4          8004    10.68.1.136,10.68.1.137,10.68.0.37   29h
+
+# Scale drafter UP to 3 replicas
+$ kubectl -n fixture scale deployment/drafter --replicas=3
+deployment.apps/drafter scaled
+
+$ kubectl -n fixture rollout status deployment/drafter --timeout=300s
+Waiting for deployment "drafter" rollout to finish: 1 out of 3 new replicas have been updated...
+Waiting for deployment "drafter" rollout to finish: 1 of 3 updated replicas are available...
+Waiting for deployment "drafter" rollout to finish: 2 of 3 updated replicas are available...
+deployment "drafter" successfully rolled out
+
+$ kubectl -n fixture get pods -l app=drafter -o wide
+NAME                       READY   STATUS    RESTARTS   AGE     IP            NODE                                             NOMINATED NODE   READINESS GATES
+drafter-7cf89b79f4-2kl6f   1/1     Running   0          13s     10.68.1.138   gk3-fixture-cluster-nap-17yieuvc-9f9be9ba-xpw5   <none>           <none>
+drafter-7cf89b79f4-p84x2   1/1     Running   0          3m47s   10.68.1.135   gk3-fixture-cluster-nap-17yieuvc-9f9be9ba-xpw5   <none>           <none>
+drafter-7cf89b79f4-qsjgc   1/1     Running   0          13s     10.68.0.38    gk3-fixture-cluster-nap-17yieuvc-ff47f91e-hc4d   <none>           <none>
+
+# The Service now spreads requests over all 3 pods:
+$ kubectl -n fixture get endpointslices -l kubernetes.io/service-name=drafter
+NAME            ADDRESSTYPE   PORTS   ENDPOINTS                            AGE
+drafter-bdgjj   IPv4          8003    10.68.1.135,10.68.1.138,10.68.0.38   29h
+
+# All pods while scaled up
+$ kubectl -n fixture get pods
+NAME                        READY   STATUS      RESTARTS   AGE
+api-594fcfcf8b-f2vdj        1/1     Running     0          3m50s
+chat-56d94bc577-x5bx8       1/1     Running     0          3m49s
+chromadb-6f45978577-27xbr   1/1     Running     0          29h
+classifier-c4b55c8c-fdvhm   1/1     Running     0          29h
+drafter-7cf89b79f4-2kl6f    1/1     Running     0          14s
+drafter-7cf89b79f4-p84x2    1/1     Running     0          3m48s
+drafter-7cf89b79f4-qsjgc    1/1     Running     0          14s
+frontend-7965ff58b8-x74gs   1/1     Running     0          3m46s
+rag-index-hfvp7             0/1     Completed   0          29h
+tracker-68bbb66f65-56dxt    1/1     Running     0          29s
+tracker-68bbb66f65-9npbh    1/1     Running     0          3m42s
+tracker-68bbb66f65-qnfmr    1/1     Running     0          29s
+
+# Scale tracker DOWN to 1 replica
+$ kubectl -n fixture scale deployment/tracker --replicas=1
+deployment.apps/tracker scaled
+
+$ kubectl -n fixture get pods -l app=tracker -o wide
+NAME                       READY   STATUS    RESTARTS   AGE   IP           NODE                                             NOMINATED NODE   READINESS GATES
+tracker-68bbb66f65-56dxt   1/1     Running   0          35s   10.68.0.37   gk3-fixture-cluster-nap-17yieuvc-ff47f91e-hc4d   <none>           <none>
+
+# Scale drafter DOWN to 1 replica
+$ kubectl -n fixture scale deployment/drafter --replicas=1
+deployment.apps/drafter scaled
+
+$ kubectl -n fixture get pods -l app=drafter -o wide
+NAME                       READY   STATUS    RESTARTS   AGE   IP           NODE                                             NOMINATED NODE   READINESS GATES
+drafter-7cf89b79f4-qsjgc   1/1     Running   0          26s   10.68.0.38   gk3-fixture-cluster-nap-17yieuvc-ff47f91e-hc4d   <none>           <none>
+
+# After: back to one replica each
+$ kubectl -n fixture get deployments
+NAME         READY   UP-TO-DATE   AVAILABLE   AGE
+api          1/1     1            1           29h
+chat         1/1     1            1           29h
+chromadb     1/1     1            1           29h
+classifier   1/1     1            1           29h
+drafter      1/1     1            1           29h
+frontend     1/1     1            1           29h
+tracker      1/1     1            1           29h
+
+# Autoscalers (they scale api and chat between 1 and 3 replicas on CPU, by themselves)
+$ kubectl -n fixture get hpa
+NAME   REFERENCE         TARGETS       MINPODS   MAXPODS   REPLICAS   AGE
+api    Deployment/api    cpu: 1%/70%   1         3         1          29h
+chat   Deployment/chat   cpu: 1%/70%   1         3         1          29h
+
+$ kubectl -n fixture describe hpa chat
+Name:                                                  chat
+Namespace:                                             fixture
+Labels:                                                <none>
+Annotations:                                           <none>
+CreationTimestamp:                                     Sat, 12 Dec 2026 18:20:58 -0500
+Reference:                                             Deployment/chat
+Metrics:                                               ( current / target )
+  resource cpu on pods  (as a percentage of request):  1% (3m) / 70%
+Min replicas:                                          1
+Max replicas:                                          3
+Deployment pods:                                       1 current / 1 desired
+Conditions:
+  Type            Status  Reason              Message
+  ----            ------  ------              -------
+  AbleToScale     True    ReadyForNewScale    recommended size matches current size
+  ScalingActive   True    ValidMetricFound    the HPA was able to successfully calculate a replica count from cpu resource utilization (percentage of request)
+  ScalingLimited  False   DesiredWithinRange  the desired count is within the acceptable range
+Events:
+  Type     Reason                   Age                    From                       Message
+  ----     ------                   ----                   ----                       -------
+  Warning  FailedGetResourceMetric  3m1s (x16 over 7h32m)  horizontal-pod-autoscaler  No recommendation
+

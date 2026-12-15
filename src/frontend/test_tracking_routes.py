@@ -165,3 +165,21 @@ def test_tracking_script_never_uses_inner_html():
     script = (main.APP_DIR / "static" / "tracking.js").read_text()
     assert ".innerHTML" not in script and ".outerHTML" not in script and "insertAdjacentHTML(" not in script
     assert "textContent" in script
+
+
+def test_dashboard_filters_preserve_server_rendered_events_and_review_actions(dashboard, monkeypatch):
+    """The full list, including later events, still works without JavaScript."""
+    events = [
+        {"day": "Fri, Dec 31", "time": "All day", "title": "Travel & study"},
+        {"day": "Mon, Jan 10", "time": "9:00 AM – 10:00 AM", "title": "Check-in"},
+    ]
+    monkeypatch.setattr(google_data, "fetch_events", lambda creds: {
+        "items": events, "calendars": [], "skipped": [], "timezone": "America/New_York",
+    })
+    page = dashboard.get("/").text
+    assert 'data-zone="America/New_York"' in page
+    assert 'data-day="Fri, Dec 31"' in page and 'data-day="Mon, Jan 10"' in page
+    assert "Travel &amp; study" in page and "Check-in" in page
+    assert 'data-stage="time_agreed"' in page and 'data-stage="needs_review"' in page
+    assert 'data-thread-id="dash-agreed"' in page
+    assert "/static/dashboard.js" in page and "/static/tracking.js" in page
