@@ -70,19 +70,19 @@ def test_too_many_calls_in_one_turn_are_answered_with_an_error():
     assert [r.get("error") is not None for _, r in results] == [False] * 5 + [True] * 2
 
 
-def test_the_loop_stops_after_four_rounds(make_deps):
-    # The model keeps asking for tools; after 4 rounds it is asked once more with calls turned off.
-    deps = make_deps(*[call("scheduling_threads")] * 4, text("You have two scheduling threads."))
+def test_the_loop_stops_after_two_rounds(make_deps):
+    # The model keeps asking for tools; after 2 rounds it is asked once more with calls turned off.
+    deps = make_deps(*[call("scheduling_threads")] * 2, text("You have two scheduling threads."))
     response, fields = run(account_request(), deps)
-    assert fields["rounds"] == chat.MAX_TOOL_ROUNDS == 4
-    assert [c["allow_calls"] for c in deps.gemini.calls] == [True] * 4 + [False]
+    assert fields["rounds"] == chat.MAX_TOOL_ROUNDS == 2
+    assert [c["allow_calls"] for c in deps.gemini.calls] == [True] * 2 + [False]
     assert response.grounded and response.reply == "You have two scheduling threads."
 
 
 def test_calls_after_the_last_round_are_never_run(make_deps):
     deps = make_deps(call("scheduling_threads"))  # it never stops asking, even with calls turned off
     response, fields = run(account_request(), deps)
-    assert fields["tool_calls"] == 4 and fields["rounds"] == 4
+    assert fields["tool_calls"] == 2 and fields["rounds"] == 2
     assert not response.grounded  # no text answer: the fallback, built from the tool results
     assert "Northbridge first-round interview" in response.reply
 

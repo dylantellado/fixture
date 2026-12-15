@@ -116,7 +116,7 @@ web app sends with the request (the service's demo mode, `search_emails` over on
 through the api's `POST /search`, is no longer offered in the web app). The tools are plain code:
 free times come from identical copies of the drafter's rules code, so the chat never calls a time
 free that the drafter wouldn't offer, and every date and time in a tool result is written by code.
-At most 4 tool rounds per question. Before a reply goes back, a **grounding check** in code finds
+At most 2 tool rounds per question (the model is told to call the tools it needs together). Before a reply goes back, a **grounding check** in code finds
 every date, clock time and weekday it names and requires each one to appear in a tool result, the
 user's own messages or the current time, and a weekday written next to a date to match it. A
 failing reply gets one retry with the problems listed; if it still fails, code writes a plain reply

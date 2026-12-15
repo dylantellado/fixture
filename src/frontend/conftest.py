@@ -79,3 +79,14 @@ def no_replies_yet(monkeypatch):
     By default nothing was; tests that need a reply set main.google_data.replied_to themselves."""
     import google_data
     monkeypatch.setattr(google_data, "replied_to", lambda creds, messages: set())
+
+
+@pytest.fixture(autouse=True)
+def no_cached_chat_context():
+    """The chat keeps a user's calendar and inbox for 2 minutes (chat_inputs.account_context); each test starts without."""
+    import chat_inputs
+    with chat_inputs._recent_lock:
+        chat_inputs._recent.clear()
+    yield
+    with chat_inputs._recent_lock:
+        chat_inputs._recent.clear()

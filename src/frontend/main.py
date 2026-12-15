@@ -698,6 +698,7 @@ def logout(request: Request):
     if email:
         store.delete(email)
         label_cache.delete_account(email)
+        chat_inputs.forget(email)  # the chat's in-memory copy of their calendar and inbox
         # Auto-drafting stops (no login); signing in again starts it fresh, for new email only.
         # Rules and the activity log (ids only) are kept, so nothing is drafted twice.
         user_settings.signed_out(email)
@@ -824,6 +825,7 @@ def delete_account(request: Request, confirm: str = Form("")):
     user_settings.delete_account(email)
     activity.delete_account(email)
     tracking.delete_account(email)
+    chat_inputs.forget(email)  # the chat's in-memory copy of their calendar and inbox
     request.session.clear()
     log.info("account deleted revoked=%s", revoked)
     return RedirectResponse(f"/?notice={'deleted' if revoked else 'deleted_keep_access'}", status_code=303)

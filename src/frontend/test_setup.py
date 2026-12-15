@@ -230,11 +230,12 @@ def stored(first_run):
 
 
 def test_delete_my_data_deletes_everything_and_disconnects_google(stored, monkeypatch):
-    revoked = []
+    revoked, forgotten = [], []
     monkeypatch.setattr(google_data, "revoke_access", lambda creds: revoked.append(creds.refresh_token) or True)
+    monkeypatch.setattr(main.chat_inputs, "forget", forgotten.append)
     response = stored.post("/settings/delete-account", data={"confirm": "delete"}, follow_redirects=False)
     assert response.status_code == 303 and response.headers["location"] == "/?notice=deleted"
-    assert revoked == ["refresh"]
+    assert revoked == ["refresh"] and forgotten == [USER]  # the chat's in-memory copy goes too
     assert main.store.load_profile(USER) is None and main.user_settings.rules(USER) is None
     assert not main.user_settings.setup_done(USER) and main.user_settings.auto_draft(USER)["enabled"] is False
     assert main.label_cache.load_many(USER, ["m1"], "x") == {}

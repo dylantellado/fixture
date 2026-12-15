@@ -13,7 +13,7 @@ import httpx
 # Where the chat service runs. Docker sets CHAT_URL=http://chat:8005.
 CHAT_URL = os.environ.get("CHAT_URL", "http://localhost:8005")
 
-# Up to 4 tool rounds of Gemini, a grounding retry, and maybe an api search: allow two minutes.
+# Up to 2 tool rounds of Gemini, a grounding retry, and maybe an api search: allow two minutes.
 CHAT_TIMEOUT = 120
 
 
