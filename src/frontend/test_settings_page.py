@@ -209,6 +209,9 @@ def test_dashboard_shows_drafts_attention_and_activity(dashboard, monkeypatch):
     monkeypatch.setattr(main, "AUTO_DRAFT_ON", True)  # as in the real app (tests turn the background check off)
     page = dashboard.get("/").text
     assert "Auto-drafts on" in page and "Check now" in page and "Pause" in page
+    # Last checked and Check now sit in the greeting at the top, not below the calendar.
+    welcome = page.split('class="welcome"')[1].split("<h2>Needs you</h2>")[0]
+    assert "Last checked" in welcome and "/auto-drafts/check-now" in welcome
     assert "Needs you" in page and "Riley Chen" in page and "No free 30-minute time" in page
     assert 'action="/auto-drafts/dash-attn/dismiss"' in page
     assert 'href="/draft/t-dash-2/dash-attn"' in page  # Draft reply in Gmail right there
