@@ -58,6 +58,7 @@ jobs:
           - src/tracker
           - experiments/classifier_tuning
           - experiments/gemini_baseline
+          - deploy/pulumi  # the Pulumi program, against Pulumi's mocks (no cloud, no state)
     defaults:
       run:
         working-directory: ${{ matrix.project }}

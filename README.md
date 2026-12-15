@@ -14,8 +14,9 @@ Where each Milestone 5 requirement lives. The earlier milestones are [further do
 | Requirement | Where |
 |---|---|
 | App deployed to Kubernetes, public URL, QR code | A GKE Autopilot cluster in `us-east1`: [`deploy/k8s/`](deploy/k8s/) (a Deployment and Service per service with probes, requests and limits, a ConfigMap, Secrets by name only, Workload Identity for Vertex AI, an HTTPS Ingress with a Google-managed certificate, the index build as a Job). One-time setup [`deploy/setup_cluster.sh`](deploy/setup_cluster.sh), every deploy [`deploy/deploy.sh`](deploy/deploy.sh). Guide: [`docs/deployment.md`](docs/deployment.md). QR: [`deploy/make_qr.py`](deploy/make_qr.py) → [`docs/ms5/qr.png`](docs/ms5/qr.png) |
+| Pulumi to provision the infrastructure and the application | [`deploy/pulumi/`](deploy/pulumi/) (Python): the GKE Autopilot cluster, Artifact Registry, static IP, Workload Identity and its IAM roles, then the namespace and every [`deploy/k8s/`](deploy/k8s/) manifest (Deployments, Services, disks, ConfigMap, Ingress). It adopts the existing resources with `pulumi import`; tests with Pulumi's mocks in CI. Guide: [Provision with Pulumi](docs/deployment.md#provision-with-pulumi) |
 | Manual scaling up and down, with commands and evidence | [`docs/deployment.md#scaling`](docs/deployment.md#scaling) (the exact `kubectl scale` commands; autoscalers on api and chat); [`deploy/scaling_demo.sh`](deploy/scaling_demo.sh) saves every command and its output to [`docs/evidence/ms5/`](docs/evidence/ms5/README.md) |
-| CI: unit tests for every container | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) `unit-tests`: all 13 Python projects, in parallel, with coverage |
+| CI: unit tests for every container | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) `unit-tests`: all 14 Python projects, in parallel, with coverage |
 | CI: integration tests against the exposed API on every pull request | `system-test`: the real images started with Docker Compose, then [`tests/system/test_api.py`](tests/system/test_api.py) (the api's contract against a real ChromaDB) and [`test_stack.py`](tests/system/test_stack.py) over the exposed ports |
 | CD: deploy to the cluster on merge to main | `deploy`: Workload Identity Federation (no key file), build and push to Artifact Registry, `kubectl apply`, wait for the rollout ([setup and GitHub secrets](docs/deployment.md#cicd)). The manifests are validated on every pull request (`manifests`) |
 | Coverage of at least 70% for API and backend code; what's untested | 75–99% per project, CI fails under 70% ([`docs/testing.md#coverage`](docs/testing.md#coverage)); modules and functions without tests and why: [`docs/testing.md#untested`](docs/testing.md#untested) |
@@ -126,6 +127,12 @@ deploy/scaling_demo.sh               # scale up and down, saves docs/evidence/ms
 deploy/setup_github_ci.sh            # once: lets GitHub Actions deploy every merge to main
 deploy/teardown.sh --yes             # when done: deletes the cluster and the IP (stops the cost)
 ```
+
+The same infrastructure and app are also code in [`deploy/pulumi/`](deploy/pulumi/) (Pulumi,
+Python): the cluster, registry, static IP, Workload Identity, and the `deploy/k8s/` manifests. It
+adopts what the scripts created with `pulumi import`; the Secrets and the demo index stay with the
+scripts. Setup, import, preview, up and destroy:
+[Provision with Pulumi](docs/deployment.md#provision-with-pulumi).
 
 After that, every merge to `main` deploys itself (the CI `deploy` job), and a change to the
 classifier, its rules or the data code also starts the ML pipeline, which redeploys the classifier
@@ -251,7 +258,7 @@ dvc.yaml     the data pipeline (ingest -> preprocess) for `dvc repro`; dvc.lock 
 docs/        design, deployment, ML workflow and testing docs, data notes, evidence, the app mock-up, MS5 blog post and video script
 tests/system/  system tests and the api's integration tests against the running stack (see docs/testing.md)
 .github/     CI and CD (lint, tests with coverage, system and integration tests, manifest check, deploy on merge to main)
-deploy/      Kubernetes: manifests (deploy/k8s), cluster setup, deploy, scaling demo, smoke test, QR code (docs/deployment.md)
+deploy/      Kubernetes: manifests (deploy/k8s), cluster setup, deploy, Pulumi (deploy/pulumi), scaling demo, smoke test, QR code (docs/deployment.md)
 experiments/ one-off experiments, e.g. gemini_baseline/ (Gemini labeling the training data)
 samples/     fake sample data checked into the repo
 secrets/     local credentials (git-ignored)

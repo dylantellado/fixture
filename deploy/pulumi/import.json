@@ -1,0 +1,17 @@
+{
+  "resources": [
+    {"type": "gcp:projects/service:Service", "name": "container.googleapis.com", "id": "fixture-ac215-96dhbm/container.googleapis.com"},
+    {"type": "gcp:projects/service:Service", "name": "artifactregistry.googleapis.com", "id": "fixture-ac215-96dhbm/artifactregistry.googleapis.com"},
+    {"type": "gcp:projects/service:Service", "name": "compute.googleapis.com", "id": "fixture-ac215-96dhbm/compute.googleapis.com"},
+    {"type": "gcp:projects/service:Service", "name": "aiplatform.googleapis.com", "id": "fixture-ac215-96dhbm/aiplatform.googleapis.com"},
+    {"type": "gcp:projects/service:Service", "name": "iamcredentials.googleapis.com", "id": "fixture-ac215-96dhbm/iamcredentials.googleapis.com"},
+    {"type": "gcp:artifactregistry/repository:Repository", "name": "repository", "id": "projects/fixture-ac215-96dhbm/locations/us-east1/repositories/fixture"},
+    {"type": "gcp:container/cluster:Cluster", "name": "cluster", "id": "projects/fixture-ac215-96dhbm/locations/us-east1/clusters/fixture-cluster"},
+    {"type": "gcp:compute/globalAddress:GlobalAddress", "name": "static-ip", "id": "projects/fixture-ac215-96dhbm/global/addresses/fixture-ip"},
+    {"type": "gcp:serviceaccount/account:Account", "name": "gke-sa", "id": "projects/fixture-ac215-96dhbm/serviceAccounts/fixture-gke@fixture-ac215-96dhbm.iam.gserviceaccount.com"},
+    {"type": "gcp:projects/iAMMember:IAMMember", "name": "gke-sa-aiplatform.user", "id": "fixture-ac215-96dhbm roles/aiplatform.user serviceAccount:fixture-gke@fixture-ac215-96dhbm.iam.gserviceaccount.com"},
+    {"type": "gcp:projects/iAMMember:IAMMember", "name": "gke-sa-logging.logWriter", "id": "fixture-ac215-96dhbm roles/logging.logWriter serviceAccount:fixture-gke@fixture-ac215-96dhbm.iam.gserviceaccount.com"},
+    {"type": "gcp:serviceaccount/iAMMember:IAMMember", "name": "gke-sa-workload-identity", "id": "projects/fixture-ac215-96dhbm/serviceAccounts/fixture-gke@fixture-ac215-96dhbm.iam.gserviceaccount.com roles/iam.workloadIdentityUser serviceAccount:fixture-ac215-96dhbm.svc.id.goog[fixture/fixture-vertex]"},
+    {"type": "gcp:projects/iAMMember:IAMMember", "name": "pipeline-container-developer", "id": "fixture-ac215-96dhbm roles/container.developer serviceAccount:fixture-tuning@fixture-ac215-96dhbm.iam.gserviceaccount.com"}
+  ]
+}

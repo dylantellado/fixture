@@ -1,0 +1,11 @@
+# The live deployment (the one deploy/config.sh describes). Nothing secret here.
+# Set before `pulumi preview` / `pulumi up` (docs/deployment.md, "Provision with Pulumi"):
+#   pulumi config set image_tag <12-character commit>       the images to run (they must exist)
+#   pulumi config set classifier_image <image it runs now>   only the ML gate changes the classifier
+config:
+  gcp:project: fixture-ac215-96dhbm
+  gcp:region: us-east1
+  fixture:cluster: fixture-cluster
+  fixture:namespace: fixture
+  fixture:repository: fixture
+  fixture:static_ip_name: fixture-ip

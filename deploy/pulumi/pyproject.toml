@@ -1,0 +1,16 @@
+[project]
+name = "fixture-pulumi"
+version = "0.1.0"
+description = "Pulumi program: Fixture's GKE infrastructure and the app's Kubernetes objects"
+requires-python = ">=3.12"
+dependencies = [
+    "pulumi>=3.280.0",
+    "pulumi-gcp>=10.6.0",
+    "pulumi-kubernetes>=4.35.2",
+    "pyyaml>=6.0.5",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]

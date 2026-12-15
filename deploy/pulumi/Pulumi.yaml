@@ -1,0 +1,11 @@
+# Fixture's GKE infrastructure and app (docs/deployment.md, "Provision with Pulumi").
+name: fixture
+description: GKE Autopilot cluster, registry, static IP, Workload Identity and the deploy/k8s/ manifests
+runtime:
+  name: python
+  options:
+    toolchain: uv          # uses this folder's pyproject.toml and uv.lock
+# State lives next to the DVC data in the project's private bucket (owners and editors only).
+# It holds no secret values: the Kubernetes Secrets stay with deploy/setup_cluster.sh.
+backend:
+  url: gs://fixture-ac215-96dhbm-dvc/pulumi

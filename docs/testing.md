@@ -45,7 +45,7 @@ Five jobs. The first four run on every pull request and every push to `main` or 
 branch (or by hand from the Actions tab):
 
 1. **lint:** `ruff check .` over the whole repo.
-2. **unit-tests:** for each of the 13 Python projects (every container plus the two experiments),
+2. **unit-tests:** for each of the 14 Python projects (every container, the two experiments and the Pulumi program),
    in parallel: `uv sync --locked` (fails if `uv.lock` is out of date), then pytest with coverage;
    a project under 70% fails. Each project's coverage table is on the run's summary page.
 3. **system-test (integration tests against the running stack):** builds every Docker image (all
@@ -78,6 +78,7 @@ way CI does. MS5 requires 70% of lines for API and backend code; CI fails any pr
 | tracker | 85% | | generate | 90% |
 | chat | 91% | | pipeline | 97% |
 | frontend (not required) | 94% | | experiments: classifier_tuning, gemini_baseline | 80%, 75% |
+| | | | deploy/pulumi (with Pulumi's mocks) | 90% |
 
 New in MS5: real tests for `ingest` (the thread-file checker's command line, every contract rule,
 the Google sign-in for the Calendar check with fakes, the run's exit codes), the ML gate, the
@@ -103,6 +104,7 @@ the tests around them and exercised for real by the scenario suites and the depl
 | `experiments/gemini_baseline` | 75% | A one-off experiment calling Gemini. |
 | `ingest`: `LLMCollector.users()`; the `if __name__ == "__main__"` lines (here and in most services) | — | A placeholder that only raises "not implemented"; the `__main__` lines only call the tested `main()`. |
 | `pipeline.py`: `job.wait()` in `submit --wait` | — | Waits on a real Vertex AI run. |
+| `deploy/pulumi/__main__.py` | 0% | Only wires the tested modules together and reads the stack's config; Pulumi runs it with `pulumi preview`/`up`, which need the state bucket and Google Cloud (a project owner, by hand). |
 | `frontend/main.py`: the Google sign-in callback with a real Google reply | 91% overall | Needs a real Google account and consent screen. |
 | `deploy/*.sh`, `deploy/make_qr.py`, the pipeline's `deploy` step, Kubernetes probes and autoscaling | n/a | Need a real cluster and Google Cloud. CI validates the manifests and that the scripts parse; after a deploy, `deploy/smoke_test.sh` and `deploy/scaling_demo.sh` check the running app and save their output to `docs/evidence/ms5/`. |
 
