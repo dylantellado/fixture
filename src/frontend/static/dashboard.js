@@ -93,13 +93,15 @@ function setupAgenda() {
     const number = document.createElement("strong");
     number.textContent = date.getUTCDate();
     button.append(number);
+    if (rows.some(row => row.dataset.day === button.dataset.day)) button.classList.add("has-events");
     button.addEventListener("click", () => show(button));
     week.append(button);
     buttons.push(button);
   }
   all.addEventListener("click", () => show(null));
   week.hidden = all.hidden = label.hidden = false;
-  show(rows.some(row => row.dataset.day === key(today)) ? buttons[0] : null);
+  // Start with every upcoming event; picking a day narrows the list to that day.
+  show(null);
 }
 
 setupThreads();

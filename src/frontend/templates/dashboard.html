@@ -13,6 +13,31 @@
         · {% if calendar.error %}Calendar unavailable{% else %}
         <span id="event-count">{{ calendar["items"] | length }} upcoming event{{ 's' if calendar["items"] | length != 1 }}</span>{% endif %}
       </p>
+      {# Auto-drafts at a glance: when Fixture last checked, and Check now. #}
+      <div class="status-row welcome-status">
+        {% if not auto.can_draft %}<span class="status status-error"><span class="dot"></span>Gmail drafts: Not allowed yet</span>
+        {% elif not auto.app_on %}<span class="status status-muted"><span class="dot"></span>Auto-drafts: Off for this app</span>
+        {% elif auto.active %}<span class="status status-ok"><span class="dot"></span>Auto-drafts on</span>
+        {% else %}<span class="status status-muted"><span class="dot"></span>Auto-drafts paused</span>{% endif %}
+        {% if auto.can_draft and auto.app_on %}
+        <span class="muted small" title="Fixture checks every {{ auto.interval_minutes }} min">Last checked {{ auto.last_check or "not yet" }}</span>
+        {% if auto.active %}
+        <form method="post" action="/auto-drafts/check-now" data-busy="Checking…"><button type="submit" class="btn-ghost btn-small">Check now</button></form>
+        <form method="post" action="/settings/auto-draft">
+          <input type="hidden" name="enabled" value="off"><input type="hidden" name="back" value="/">
+          <button type="submit" class="btn-ghost btn-small">Pause</button>
+        </form>
+        {% else %}
+        <form method="post" action="/settings/auto-draft">
+          <input type="hidden" name="enabled" value="on"><input type="hidden" name="back" value="/">
+          <button type="submit" class="btn-primary btn-small">Turn on</button>
+        </form>
+        {% endif %}
+        {% endif %}
+        {% for label, data in [("Calendar", calendar), ("Gmail", inbox)] if data.error %}
+        <span class="status status-error"><span class="dot"></span>{{ label }} · Error</span>
+        {% endfor %}
+      </div>
     </div>
     <a class="btn-primary" href="/chat">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
@@ -276,33 +301,6 @@
       {% endif %}
     </section>
 
-    <section class="card automation">
-      <h2>Auto-drafts</h2>
-    <div class="status-row">
-      {% if not auto.can_draft %}<span class="status status-error"><span class="dot"></span>Gmail drafts: Not allowed yet</span>
-      {% elif not auto.app_on %}<span class="status status-muted"><span class="dot"></span>Auto-drafts: Off for this app</span>
-      {% elif auto.active %}<span class="status status-ok"><span class="dot"></span>Auto-drafts on</span>
-      {% else %}<span class="status status-muted"><span class="dot"></span>Auto-drafts paused</span>{% endif %}
-      {% if auto.can_draft and auto.app_on %}
-      <span class="muted small" title="Fixture checks every {{ auto.interval_minutes }} min">Last checked {{ auto.last_check or "not yet" }}</span>
-      {% if auto.active %}
-      <form method="post" action="/auto-drafts/check-now" data-busy="Checking…"><button type="submit" class="btn-ghost btn-small">Check now</button></form>
-      <form method="post" action="/settings/auto-draft">
-        <input type="hidden" name="enabled" value="off"><input type="hidden" name="back" value="/">
-        <button type="submit" class="btn-ghost btn-small">Pause</button>
-      </form>
-      {% else %}
-      <form method="post" action="/settings/auto-draft">
-        <input type="hidden" name="enabled" value="on"><input type="hidden" name="back" value="/">
-        <button type="submit" class="btn-primary btn-small">Turn on</button>
-      </form>
-      {% endif %}
-      {% endif %}
-      {% for label, data in [("Calendar", calendar), ("Gmail", inbox)] if data.error %}
-      <span class="status status-error"><span class="dot"></span>{{ label }} · Error</span>
-      {% endfor %}
-    </div>
-    </section>
 
   {% set STATUS_NAMES = {"drafted": "Drafted", "skipped": "Skipped", "needs_attention": "Needs attention",
                          "edited": "You edited", "sent": "Sent by you", "discarded": "Discarded",
