@@ -12,6 +12,7 @@ list: [`design.md`](design.md#deployment-on-kubernetes-ms5) ([PNG](ms5/img/deplo
 | Deploy | [`deploy/deploy.sh`](../deploy/deploy.sh): build, push, `kubectl apply`, wait for the rollout; `--index` builds the demo search index |
 | Check, scale, QR | [`deploy/smoke_test.sh`](../deploy/smoke_test.sh), [`deploy/scaling_demo.sh`](../deploy/scaling_demo.sh), [`deploy/make_qr.py`](../deploy/make_qr.py) |
 | Tear down | [`deploy/teardown.sh`](../deploy/teardown.sh) |
+| Pulumi (same infrastructure and app, as code) | [`deploy/pulumi/`](../deploy/pulumi/); see [Provision with Pulumi](#provision-with-pulumi) |
 | Shared names | [`deploy/config.sh`](../deploy/config.sh) (project, region, cluster, namespace, registry, accounts) |
 
 **Choices** (the simplest that works; each easy to change): Autopilot rather than a Standard
@@ -101,6 +102,116 @@ kubectl -n fixture rollout restart deployment/frontend   # the web app reads the
 
 (The next `deploy/deploy.sh` puts the ConfigMap's committed values back.) Today's demo usage, counts
 only: `kubectl -n fixture exec deploy/frontend -- python -c "import sqlite3; print(sqlite3.connect('/data/fixture.db').execute('SELECT * FROM demo_usage ORDER BY day DESC LIMIT 3').fetchall())"`.
+
+## Provision with Pulumi
+
+[`deploy/pulumi/`](../deploy/pulumi/) is a Pulumi program (Python, its own uv project) that
+provisions the same infrastructure as `deploy/setup_cluster.sh` and deploys the same app as
+`deploy/deploy.sh`, with the same names and IAM roles. The shell scripts keep working; use either.
+
+| Module | What it manages |
+|---|---|
+| `infrastructure.py` | The APIs, Artifact Registry repository `fixture`, GKE Autopilot cluster `fixture-cluster` (regular channel), global static IP `fixture-ip`, service account `fixture-gke@` with only `roles/aiplatform.user` and `roles/logging.logWriter`, the Workload Identity binding for `fixture/fixture-vertex`, and `roles/container.developer` for the pipeline's `fixture-tuning@` (setup_cluster.sh steps 1–6) |
+| `application.py` | The namespace, then every `deploy/k8s/*.yaml` (Deployments, Services, HPAs, disks, ConfigMap, service accounts, Ingress and certificate) through `pulumi_kubernetes` (deploy.sh step 6) |
+| `manifests.py` | Fills the YAML's placeholders exactly as `render_manifests.sh` does; the hostname comes from the static IP |
+| `settings.py`, `Pulumi.dev.yaml` | The stack's config: project, region and names (nothing secret) |
+| `import.json` | The existing Google Cloud resources, for `pulumi import` |
+
+**What stays with the scripts, and why:**
+
+- **The two Secrets** (`fixture-web-secrets`, `fixture-oauth-client`): `setup_cluster.sh` step 7
+  creates them from `.env` and `secrets/`. Kept out of Pulumi because its state would then hold the
+  session key, the token encryption key and the OAuth client secret (encrypted, but one more place
+  to protect and one passphrase to share); the script already does this and nothing else needs them.
+- **The demo index** (ConfigMap `rag-corpus` and Job `rag-index`): `deploy/deploy.sh --index`. A Job
+  can't be changed in place and the corpus comes from `dvc pull`.
+- **Image builds** (`deploy/build_images.sh`), **GitHub Actions setup** (`setup_github_ci.sh`) and
+  **per-merge deploys**: CI still runs `deploy/deploy.sh` (CI has no access to the Pulumi state).
+- **The classifier's image**: only the ML gate changes it. Pulumi needs `classifier_image` set to the
+  image that runs (no default), and once the Deployment exists it ignores changes to that image.
+
+State lives in the project's private DVC bucket, under `gs://fixture-ac215-96dhbm-dvc/pulumi`
+(set in `Pulumi.yaml`; owners and editors only). It holds no secret values, so the stack uses an
+empty passphrase.
+
+### Setup (once per machine)
+
+```sh
+brew install pulumi/tap/pulumi                 # or https://www.pulumi.com/docs/install/
+gcloud auth application-default login          # Pulumi's Google provider uses these credentials
+gcloud components install gke-gcloud-auth-plugin
+cd deploy/pulumi
+export PULUMI_CONFIG_PASSPHRASE=""             # no secrets in this stack
+pulumi stack select dev || pulumi stack init dev   # the backend comes from Pulumi.yaml
+```
+
+### Adopt what the scripts created (import, then preview)
+
+The cluster and everything else already exist, so Pulumi must adopt them, not create new ones:
+
+```sh
+# 1. Google Cloud resources: read each one into the state (changes nothing in Google Cloud).
+pulumi import --file import.json --generate-code=false --protect=false --yes
+
+# 2. Pin the app to what runs now.
+pulumi config set image_tag "$(kubectl -n fixture get deployment api \
+  -o jsonpath='{.spec.template.spec.containers[0].image}' | sed 's/.*://')"
+pulumi config set classifier_image "$(kubectl -n fixture get deployment classifier \
+  -o jsonpath='{.spec.template.spec.containers[0].image}')"
+
+# 3. See what `pulumi up` would do.
+pulumi preview --diff
+```
+
+Expected preview: the Google Cloud resources show no change, or an in-place update (`~`) of a
+detail such as a description or label; the Kubernetes objects show as `create` (`+`), which with
+server-side apply is an **upsert of the existing object** (same name, same spec), not a new one.
+There must be **no replacement** (`+-` or `replace`) anywhere. If one appears (most likely on the
+cluster), stop: change `infrastructure.py` to match the real setting, or add that field to
+`ignore_changes`, and preview again. Then `pulumi up`. Kubernetes objects are adopted without
+`pulumi import`: the provider uses server-side apply, and `pulumi.com/patchForce` lets it take over
+fields that `kubectl apply` set.
+
+### Everyday use
+
+```sh
+cd deploy/pulumi && export PULUMI_CONFIG_PASSPHRASE=""
+pulumi config set image_tag <12-character commit>   # images must exist (build_images.sh --tag)
+pulumi preview --diff
+pulumi up
+```
+
+CI keeps deploying each merge with `deploy/deploy.sh`, so before a preview set `image_tag` to the
+commit that runs (step 2 above); otherwise the preview shows Pulumi rolling the images back to the
+older tag. `pulumi config set` writes the value into `Pulumi.dev.yaml`.
+
+### A new project from scratch
+
+```sh
+pulumi config set deploy_app false && pulumi up     # 1. infrastructure only (5-10 minutes)
+deploy/setup_cluster.sh                              # 2. adds the Secrets (finds the rest already there)
+deploy/build_images.sh --tag "$(git rev-parse --short=12 HEAD)"   # 3. images
+pulumi config set deploy_app true
+pulumi config set image_tag "$(git rev-parse --short=12 HEAD)"
+pulumi config set classifier_image us-east1-docker.pkg.dev/fixture-ac215-96dhbm/fixture/classifier:<that tag>
+pulumi up                                            # 4. the app; prints the url and redirect_uri
+deploy/deploy.sh --no-build --index                  # 5. the demo index
+```
+
+Then add the printed `redirect_uri` to the OAuth client and validate the classifier with the
+pipeline, as in "First deployment" above.
+
+### Destroy
+
+```sh
+gh variable set DEPLOY_TO_GKE --body false           # or CI's next deploy fails
+pulumi config set cluster_deletion_protection false && pulumi up
+pulumi destroy
+```
+
+Like `deploy/teardown.sh`, this deletes the app (including both disks: the demo index and signed-in
+users' logins and rules), the cluster and the static IP, and keeps the registry with its images, the
+service account and the IAM bindings (`retain_on_delete`), and leaves the APIs on.
 
 ## Scaling
 
