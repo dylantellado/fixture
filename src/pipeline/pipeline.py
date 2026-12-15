@@ -35,7 +35,10 @@ WANDB_BASE_URL = "https://api.forge.coreweave.com"
 GKE_CLUSTER = "fixture-cluster"
 GKE_REGION = "us-east1"
 GKE_NAMESPACE = "fixture"
-# Google's gcloud image; the deploy step installs kubectl from its apt repository if it's missing.
+# Google's gcloud image; the deploy step installs kubectl and the GKE sign-in plugin from Google's
+# apt repository if they're missing. Since late 2026 the image is slim: it ships the repository's key
+# but neither the repository nor CA certificates (apt-get exited 100: "certificate verify failed",
+# then "Unable to locate package"), so the script installs ca-certificates and adds the repository.
 GCLOUD_IMAGE = "gcr.io/google.com/cloudsdktool/google-cloud-cli:stable"
 
 # The gate's code (standard library only), embedded in the compiled pipeline and run with `python -c`.
@@ -54,6 +57,11 @@ cp "$run/predictions.jsonl" "$run/report.md" "$0/eval/"
 DEPLOY_SCRIPT = """set -euo pipefail
 image="$0"; cluster="$1"; region="$2"; project="$3"; namespace="$4"; run="$5"
 if ! command -v kubectl >/dev/null || ! command -v gke-gcloud-auth-plugin >/dev/null; then
+  apt-get update -qq && apt-get install -y -qq ca-certificates >/dev/null  # for https package sources
+  if ! grep -rqs packages.cloud.google.com /etc/apt/sources.list /etc/apt/sources.list.d; then
+    echo "deb [signed-by=/etc/apt/keyrings/google-cloud-cli.gpg] https://packages.cloud.google.com/apt cloud-sdk main" \
+      > /etc/apt/sources.list.d/google-cloud-sdk.list
+  fi
   apt-get update -qq && apt-get install -y -qq kubectl google-cloud-cli-gke-gcloud-auth-plugin >/dev/null
 fi
 gcloud container clusters get-credentials "$cluster" --region "$region" --project "$project"

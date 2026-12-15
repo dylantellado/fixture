@@ -58,6 +58,19 @@ def test_deploy_step_rolls_out_exactly_the_compiled_classifier_image(tmp_path):
     assert "delete" not in script  # the deploy step only ever changes the classifier's image
 
 
+def test_deploy_step_can_install_kubectl_in_the_slim_gcloud_image():
+    """Google's gcloud image has no CA certificates and no Google apt source (Dec 2026): apt-get
+    exited 100 three times and Vertex AI reported an "internal error". The script installs
+    ca-certificates first, then adds the source with the key the image ships, then installs."""
+    script = pipeline.DEPLOY_SCRIPT
+    certs = script.index("install -y -qq ca-certificates")
+    source = script.index("https://packages.cloud.google.com/apt cloud-sdk main")
+    tools = script.index("install -y -qq kubectl google-cloud-cli-gke-gcloud-auth-plugin")
+    assert certs < source < tools
+    assert "signed-by=/etc/apt/keyrings/google-cloud-cli.gpg" in script
+    assert script.index("install -y -qq kubectl") < script.index("get-credentials")
+
+
 def test_evaluate_scores_the_held_out_split_and_keeps_the_predictions(tmp_path):
     container = compile_spec(tmp_path)["deploymentSpec"]["executors"]["exec-evaluate"]["container"]
     script = container["command"][2]
