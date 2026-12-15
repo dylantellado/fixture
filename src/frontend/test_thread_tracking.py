@@ -307,7 +307,9 @@ def test_review_shows_the_event_as_it_would_be_added(stores, world):
     shown = thread_tracking.review(stores, CAN_BOOK, USER, "t1")
     assert shown["stage"] == "time_agreed" and shown["can_book"] is True
     assert shown["event"]["when"] == LABEL and shown["event"]["not_invited"] == ["Jordan Lee"]
-    assert "With: Jordan Lee <jordan@example.com>" in shown["event"]["description"]
+    assert "With: Jordan Lee <jordan@example.com>" in shown["event"]["description"]  # saved as is
+    assert shown["event"]["with"] == ["Jordan Lee"]  # what the panel shows, said once
+    assert all("Added by Fixture" not in line for line in shown["event"]["details"])
     assert shown["fingerprint"] == thread_tracking.fingerprint(event_body("t1"))
     assert world.calendar.inserted == []  # reviewing never writes
 

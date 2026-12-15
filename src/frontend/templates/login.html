@@ -7,11 +7,15 @@
       {% include "_logo.html" %}
       <span>Fixture</span>
     </div>
-    <h1>Scheduling that runs itself.</h1>
-    <p class="muted">Connect your Google account so Fixture can read your calendar and inbox, and draft replies you send yourself.</p>
+    <h1>Scheduling replies, drafted for you.</h1>
+    <p class="muted">Fixture reads your calendar and inbox, drafts replies that only offer times you're free, and
+      follows each thread until a meeting is agreed. You send every email yourself.</p>
 
     {% if error %}
     <p class="alert" role="alert">{{ error }}</p>
+    {% endif %}
+    {% if notice %}
+    <p class="notice" role="status">{{ notice }}</p>
     {% endif %}
 
     <a class="google-btn" href="/auth/login">
@@ -24,12 +28,6 @@
       Sign in with Google
     </a>
 
-    {# Only approved test accounts can sign in, so visitors try the demo: the chat on fake mailboxes. #}
-    <p class="login-or">or</p>
-    <a class="demo-btn" href="/chat?mode=demo">
-      Try the demo
-      <span>No Google account needed</span>
-    </a>
 
     <ul class="perms">
       <li>Reads your Google Calendar and Gmail</li>
@@ -39,8 +37,7 @@
       <li>Google will warn that Fixture isn&rsquo;t verified yet (it&rsquo;s a class project): choose Advanced, then continue</li>
     </ul>
 
-    {# The chat works on fake demo mailboxes without sign-in. #}
-    <p class="login-alt">Rather not connect your Google account? <a href="/chat">Ask the chat about a demo mailbox</a> or see <a href="/about">how Fixture works</a>. <a href="/privacy">Privacy</a></p>
+    <p class="login-alt">Before you connect: <a href="/about">how Fixture works</a> and <a href="/privacy">what it reads and keeps</a>.</p>
   </div>
 </main>
 {% endblock %}

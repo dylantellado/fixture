@@ -9,7 +9,7 @@ version and times. Never the email's text, subject or sender, and never the
 draft: only a sha256 fingerprint of the draft text, to tell later whether the
 user edited it. The dashboard reads subjects and senders live from Gmail.
 Rows are kept when the user signs out, so nothing is drafted twice after
-signing in again.
+signing in again. "Delete my data" on the settings page deletes them (delete_account).
 
 Statuses:
   working          being handled right now
@@ -175,6 +175,11 @@ class ActivityStore:
                 "WHERE account = ? AND message_id = ? AND status = 'needs_attention'",
                 (_now(), account_key(email), message_id))
             return bool(changed.rowcount)
+
+    def delete_account(self, email: str) -> None:
+        """Remove every row for this account ("Delete my data" on the settings page)."""
+        with self._connect() as db:
+            db.execute("DELETE FROM auto_drafts WHERE account = ?", (account_key(email),))
 
     def counts_since(self, email: str, since: datetime) -> dict[str, int]:
         """{status: count} of outcomes recorded since `since`."""

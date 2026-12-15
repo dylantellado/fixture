@@ -399,6 +399,27 @@ def test_a_classifier_that_is_down_is_retried_and_then_drafts(stores, world):
     assert row(stores, "m1")["attempts"] == 2
 
 
+def test_an_email_the_classifier_never_labels_is_left_alone_if_it_isnt_about_scheduling(stores, world):
+    """A long receipt can time Gemini out every time; it mustn't end up in "Needs you"."""
+    world.classifier_down = True
+    world.receive("t1", "receipt", subject="Your Monday evening trip with Uber",
+                  body="Thanks for riding, Sam. Total $23.45. " + "x" * 700 + " Schedule a ride ahead of time.")
+    for attempt in range(1, activity_store.MAX_ATTEMPTS):
+        assert check(stores) == {"retry": 1}
+    assert check(stores) == {"skipped": 1}  # the last try: no scheduling words up front
+    assert row(stores, "receipt")["reason_code"] == "unlabeled_not_scheduling"
+    assert world.drafts == {} and world.payloads == []
+
+
+def test_an_unlabeled_email_that_mentions_scheduling_still_asks_the_user(stores, world):
+    world.classifier_down = True
+    world.receive("t1", "m1", subject="Quick question", body="Are you available for a call on Friday?")
+    for attempt in range(1, activity_store.MAX_ATTEMPTS):
+        assert check(stores) == {"retry": 1}
+    assert check(stores) == {"needs_attention": 1}
+    assert row(stores, "m1")["reason_code"] == "classifier_down"
+
+
 def test_gemini_unavailable_is_retried(stores, world):
     world.respond = lambda payload: {"status": "error", "error_type": "gemini_unavailable", "rules_version": "2.0",
                                      "checks": [], "warnings": []}
@@ -512,6 +533,9 @@ def test_an_expired_login_stops_auto_drafting(stores, world, monkeypatch):
 
 def test_check_all_covers_every_signed_in_user_and_survives_failures(stores, world, monkeypatch):
     stores.credentials.save("other@example.com", login())
+    stores.credentials.save("new@example.com", login())  # signed in, but hasn't finished first-run setup
+    for email in (USER, "other@example.com"):
+        stores.settings.finish_setup(email)
     seen = []
 
     def fake_check(stores_, email):
@@ -521,7 +545,7 @@ def test_check_all_covers_every_signed_in_user_and_survives_failures(stores, wor
 
     monkeypatch.setattr(auto_drafts, "check_user", fake_check)
     auto_drafts.check_all(stores)
-    assert seen == ["other@example.com", USER]
+    assert seen == ["other@example.com", USER]  # nothing runs for new@ until they finish setup
 
 
 def test_the_watcher_runs_checks_in_the_background(stores, monkeypatch):

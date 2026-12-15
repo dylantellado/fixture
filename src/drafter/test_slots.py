@@ -47,7 +47,7 @@ def test_minimum_notice():
 
 
 def test_working_hours_in_the_users_zone():
-    cal = make_cal()
+    cal = make_cal(weekly_hours=weekly())  # 8:00-20:00 every day
     assert not allowed(cal, "2026-11-12T07:30:00-05:00", "2026-11-12T08:00:00-05:00")
     assert allowed(cal, "2026-11-12T08:00:00-05:00", "2026-11-12T08:30:00-05:00")
     assert allowed(cal, "2026-11-12T19:30:00-05:00", "2026-11-12T20:00:00-05:00")
@@ -130,7 +130,8 @@ def test_fully_booked_gives_no_slots():
 
 def test_slots_across_the_fall_dst_change():
     # US daylight saving ends Sun Nov 1, 2026: 8:00 AM is 12:00 UTC before, 13:00 UTC after.
-    cal = make_cal(now="2026-10-29T12:00:00-04:00")
+    # Hours 8:00-20:00 every day, so the weekend of the change has slots.
+    cal = make_cal(now="2026-10-29T12:00:00-04:00", weekly_hours=weekly())
     found = slots.free_slots(cal, 30)
     tz = ZoneInfo(NY)
     firsts = {}
@@ -150,7 +151,8 @@ def test_slots_across_the_fall_dst_change():
 
 def test_slots_across_the_spring_dst_change_in_london():
     # UK clocks go forward Sun Mar 29, 2026: 8:00 AM is 08:00 UTC before, 07:00 UTC after.
-    cal = make_cal(now="2026-03-26T12:00:00+00:00", tz="Europe/London")
+    # Hours 8:00-20:00 every day, so the weekend of the change has slots.
+    cal = make_cal(now="2026-03-26T12:00:00+00:00", tz="Europe/London", weekly_hours=weekly())
     starts = {}
     for s in slots.free_slots(cal, 30):
         starts.setdefault(s.start.astimezone(ZoneInfo("Europe/London")).date().isoformat(), s.start)
@@ -159,7 +161,7 @@ def test_slots_across_the_spring_dst_change_in_london():
 
 def test_half_hour_offset_zone():
     # India is UTC+5:30: slots still start on the local hour and half hour.
-    cal = make_cal(now="2026-11-09T10:00:00+05:30", tz="Asia/Kolkata")
+    cal = make_cal(now="2026-11-09T10:00:00+05:30", tz="Asia/Kolkata", weekly_hours=weekly())  # 8:00-20:00
     found = slots.free_slots(cal, 30)
     assert {s.start.astimezone(ZoneInfo("Asia/Kolkata")).minute for s in found} == {0, 30}
     assert min(s.start.astimezone(ZoneInfo("Asia/Kolkata")).hour for s in found) == 8
@@ -170,7 +172,8 @@ def test_half_hour_offset_zone():
 
 def test_free_windows_are_cut_by_busy_times_plus_buffer():
     cal = make_cal(busy=[("2026-11-12T10:00:00-05:00", "2026-11-12T11:00:00-05:00"),
-                         ("2026-11-12T11:40:00-05:00", "2026-11-12T19:00:00-05:00")])
+                         ("2026-11-12T11:40:00-05:00", "2026-11-12T19:00:00-05:00")],
+                   weekly_hours=weekly())  # 8:00-20:00 every day
     tz = ZoneInfo(NY)
     day = [(w.start.astimezone(tz).strftime("%H:%M"), w.end.astimezone(tz).strftime("%H:%M"))
            for w in slots.free_windows(cal, 30) if w.start.astimezone(tz).day == 12]

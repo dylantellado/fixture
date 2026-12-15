@@ -64,18 +64,16 @@ def test_api_reaches_chromadb():
     assert isinstance(response.json(), (list, dict))
 
 
-def test_about_page_shows_api_and_database_up():
-    # The frontend calls the api, which calls ChromaDB: one page checks the whole chain.
-    response = get(f"{FRONTEND}/about")
-    assert response.status_code == 200
-    assert "API and database up" in response.text
+def test_about_and_privacy_pages_load_without_sign_in():
+    for path, text in (("/about", "How Fixture works"), ("/privacy", "Limited Use")):
+        response = get(f"{FRONTEND}{path}")
+        assert response.status_code == 200 and text in response.text
 
 
-def test_chat_page_loads_without_sign_in():
-    # The demo chat lists the api's mailboxes (frontend -> api -> ChromaDB); empty in CI.
-    response = get(f"{FRONTEND}/chat")
-    assert response.status_code == 200
-    assert "Traceback" not in response.text  # errors are shown as friendly messages
+def test_chat_page_needs_sign_in():
+    # The chat answers about the signed-in user's own calendar and inbox (there's no public demo).
+    response = get(f"{FRONTEND}/chat", follow_redirects=False)
+    assert response.status_code == 303 and response.headers["location"] == "/"
 
 
 def test_old_search_page_opens_the_chat():

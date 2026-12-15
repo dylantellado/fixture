@@ -4,16 +4,19 @@
 {% include "_nav.html" %}
 
 {# Opened in a new tab from the dashboard. static/draft.js drafts a checked reply, puts it in
-   Gmail drafts and sends this tab on to the thread in Gmail. Nothing is ever sent. #}
+   Gmail drafts and sends this tab on to the thread in Gmail. Without the Gmail draft permission
+   (can_save false) it shows the checked reply to copy instead. Nothing is ever sent. #}
 <main class="page draft-tab-page">
   <section class="page-head">
     <div>
       <h1>Drafting your reply</h1>
-      <p class="muted">Fixture is writing a reply that only offers times that fit your calendar and rules. It goes to
-        your Gmail drafts, never sent, and this tab opens it there.</p>
+      <p class="muted">Fixture is writing a reply that only offers times that fit your calendar and rules.
+        {% if can_save %}It goes to your Gmail drafts, never sent, and this tab opens it there.
+        {% else %}You'll copy it into Gmail and send it yourself.{% endif %}</p>
     </div>
   </section>
-  <div class="draft-tab" data-message-id="{{ message_id }}" data-thread-id="{{ thread_id }}">
+  <div class="draft-tab" data-message-id="{{ message_id }}" data-thread-id="{{ thread_id }}"
+       data-can-save="{{ 'true' if can_save else 'false' }}" data-gmail-url="{{ gmail_url }}">
     <div class="draft-panel" role="status" aria-live="polite"></div>
   </div>
   <noscript><p class="alert">This page needs JavaScript to draft your reply.</p></noscript>

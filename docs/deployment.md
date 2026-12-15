@@ -79,29 +79,21 @@ very first deploy it gets the deployed commit's image. With `--index`, it loads
 `data/processed/messages.jsonl`, `manifest.json` and `data/source/users.json` (fictional emails)
 into the ConfigMap `rag-corpus`, recreates the `rag-index` Job and waits for it.
 
-### Sign-in and the demo mode
+### Sign-in and usage limits
 
 Google sign-in on the deployed app works only for the OAuth consent screen's **test users**
-(Testing mode), and logins expire after about 7 days. Everyone else (showcase visitors) uses the
-**demo mode**: open the app, choose **Chat** (or "Ask the chat about a demo mailbox" on the sign-in
-page) and ask about one of the fake mailboxes. No sign-in, nothing stored. It goes frontend → chat
-→ api → ChromaDB (the index the `rag-index` Job built) and Gemini, all inside the cluster.
+(Testing mode), and logins expire after about 7 days. Without signing in, only the sign-in, About
+and Privacy pages open; the no-sign-in demo chat was removed after the showcase. A user's first
+sign-in opens the one-time setup page (`/setup`) before the dashboard.
 
-Because anyone with the link can use it, the demo is **rate limited** by the web app
-(`src/frontend/demo_limits.py`): 10 questions a minute and 100 a day per visitor (IP address), and
-2,000 Gemini calls a day for all visitors together; over a limit the chat page says so and when to
-try again. The limits are in the ConfigMap (`DEMO_CHAT_PER_MINUTE`, `DEMO_CHAT_PER_DAY`,
-`DEMO_GEMINI_CALLS_PER_DAY`). At an event where many visitors share one Wi-Fi address, raise the
-per-visitor ones:
+Each account's Gemini-backed clicks are limited by the web app (`src/frontend/usage_limits.py`):
+10 chat questions, 5 drafts and 10 thread reviews a minute, and 200, 100 and 200 a day; over one,
+the page says when to try again. The counts are in memory (one replica), so a restart resets them;
+to change the limits, edit `LIMITS` in that file and deploy. A `demo_usage` table (daily counts
+only) may remain in an existing `fixture.db`; nothing reads it.
 
-```sh
-kubectl -n fixture patch configmap fixture-config --type merge \
-  -p '{"data": {"DEMO_CHAT_PER_MINUTE": "60", "DEMO_CHAT_PER_DAY": "1000"}}'
-kubectl -n fixture rollout restart deployment/frontend   # the web app reads them at startup
-```
-
-(The next `deploy/deploy.sh` puts the ConfigMap's committed values back.) Today's demo usage, counts
-only: `kubectl -n fixture exec deploy/frontend -- python -c "import sqlite3; print(sqlite3.connect('/data/fixture.db').execute('SELECT * FROM demo_usage ORDER BY day DESC LIMIT 3').fetchall())"`.
+The api, ChromaDB and the `rag-index` Job still run (the chat service keeps its demo mode, which
+searches through the api), but the web app no longer calls the api.
 
 ## Provision with Pulumi
 
@@ -311,5 +303,5 @@ It keeps the images, service accounts and GitHub setup; `deploy/setup_cluster.sh
 | `ImagePullBackOff` | The image tag doesn't exist (run `deploy/deploy.sh` without `--no-build`) or was built for the wrong architecture (it must be `linux/amd64`). |
 | `PermissionDenied` or 403 from Vertex AI in a pod | Workload Identity isn't bound yet: rerun `deploy/setup_cluster.sh` (step 5) and wait a minute; check the pod runs as `fixture-vertex`. |
 | `redirect_uri_mismatch` at sign-in | The OAuth client lacks `https://<host>/auth/callback` exactly. |
-| Chat says the demo mailboxes are unavailable | The index is empty: `deploy/deploy.sh --index`, then `kubectl -n fixture logs job/rag-index`. |
+| The api's `/users` is empty | The index is empty: `deploy/deploy.sh --index`, then `kubectl -n fixture logs job/rag-index`. |
 | `rag-corpus` too large | ConfigMaps hold at most 1 MiB; the corpus is 600 KB today. A much larger corpus needs a bucket instead. |

@@ -85,7 +85,7 @@ the contact-details check reads the thread, to allow details already in it). See
 
 ### `GET /health`
 
-No model call. `{"status": "ok", "model": "gemini-3.8-flash", "embedding_model": "gemini-embedding-001", "rules_version": "2.0"}`
+No model call. `{"status": "ok", "model": "gemini-3.8-flash", "embedding_model": "gemini-embedding-001", "rules_version": "2.1"}`
 
 ### `POST /draft`
 
@@ -161,7 +161,7 @@ Response (real output for the request above, `gemini-3.8-flash`):
   "needs_response": true,
   "meeting_minutes": 30,
   "model": "gemini-3.8-flash",
-  "rules_version": "1.0",
+  "rules_version": "2.1",
   "attempts": 1,
   "latency_ms": 5709,
   "usage": {"gemini_calls": 1, "input_tokens": 2833, "output_tokens": 239, "thinking_tokens": 0,
@@ -196,12 +196,12 @@ tracker) can do the same and check them with `POST /rules/validate`.
 ### Format (version 2)
 
 A user's rules are a JSON object with any of these keys (unknown keys are refused). Defaults
-from [`rules/default_rules.json`](rules/default_rules.json), version `2.0`, which gives the same
-results as 1.0:
+from [`rules/default_rules.json`](rules/default_rules.json), version `2.1`: 9 AM-6 PM Monday to
+Friday, no meetings on weekends (version `2.0` offered 8 AM-8 PM every day, weekends included):
 
 | Key | Type and limits | Default |
 |---|---|---|
-| `weekly_hours` | All seven days `mon` ... `sun`; each `{"start": "HH:MM", "end": "HH:MM"}` (24-hour, `end` may be `"24:00"` for midnight, start before end) or `null` for no meetings that day. At least one day. | 08:00-20:00 every day |
+| `weekly_hours` | All seven days `mon` ... `sun`; each `{"start": "HH:MM", "end": "HH:MM"}` (24-hour, `end` may be `"24:00"` for midnight, start before end) or `null` for no meetings that day. At least one day. | 09:00-18:00 Monday to Friday; `sat` and `sun` `null` (no meetings on weekends) |
 | `buffer_minutes` | whole number, 0-180. Kept free before and after **Fixed and Protected** events (none around Flexible ones). | 15 |
 | `min_notice_hours` | number, 0-336; must be less than `horizon_days` × 24 | 24 |
 | `horizon_days` | whole number, 1-60 (and never past the request's `busy_until`) | 14 |
@@ -227,9 +227,9 @@ event Fixture couldn't read) get the default tier. Details: [`tiers.py`](tiers.p
 
 ### Versions
 
-`rules_version` is `2.0` with no user rules, else `2.0+` and the first 8 hex characters of the
+`rules_version` is `2.1` with no user rules, else `2.1+` and the first 8 hex characters of the
 sha256 of the user's rules in canonical form (sorted keys, keywords lowercased, deduplicated and
-sorted), e.g. `2.0+3f9a1c2e`. The same rules always give the same version, so a stored version
+sorted), e.g. `2.1+3f9a1c2e`. The same rules always give the same version, so a stored version
 says exactly which rules a draft followed. To change a default, edit the JSON and bump `version`.
 
 ### `GET /rules/defaults`
@@ -237,8 +237,8 @@ says exactly which rules a draft followed. To change a default, edit the JSON an
 For a settings page to start from. No model call.
 
 ```json
-{"rules_version": "2.0", "rules": {"version": "2.0", "weekly_hours": {...}, "buffer_minutes": 15, ...},
- "description": "8:00 AM-8:00 PM every day, 24 h notice, 15 min buffer around busy events, up to 14 days ahead",
+{"rules_version": "2.1", "rules": {"version": "2.1", "weekly_hours": {...}, "buffer_minutes": 15, ...},
+ "description": "Mon-Fri 9:00 AM-6:00 PM, 24 h notice, 15 min buffer around busy events, up to 14 days ahead",
  "limits": {"buffer_minutes": {"min": 0, "max": 180, "unit": "minutes", "label": "Buffer between meetings"}, ...},
  "tiers": ["fixed", "protected", "flexible"], "max_keywords": 30, "max_keyword_chars": 40}
 ```
@@ -251,7 +251,7 @@ only if `rules` isn't one). Nothing is stored.
 ```json
 {"valid": true, "errors": [], "rules": {...canonical: store this and send it as "rules"...},
  "effective": {...the defaults with the user's rules applied...},
- "rules_version": "2.0+3f9a1c2e", "description": "9:00 AM-5:00 PM Mon-Fri, ..."}
+ "rules_version": "2.1+3f9a1c2e", "description": "9:00 AM-5:00 PM Mon-Fri, ..."}
 
 {"valid": false, "rules": null, "errors": [
   {"field": "weekly_hours.mon", "message": "Monday: the start time must be before the end time."},
@@ -354,7 +354,7 @@ One JSON line per `/draft` (`event: "draft"`), INFO or ERROR:
  "accepted": false, "confirmed": false, "checks_passed": 7, "checks_failed": 0, "attempts": 1,
  "gemini_calls": 1, "input_tokens": 2973, "output_tokens": 206, "thinking_tokens": 0, "embedding_tokens": 0,
  "latency_ms": 3872, "gemini_ms": 3860, "context_ms": 0, "model": "gemini-3.8-flash",
- "embedding_model": "gemini-embedding-001", "rules_version": "2.0", "rules_custom": false, "temperature": 0.2}
+ "embedding_model": "gemini-embedding-001", "rules_version": "2.1", "rules_custom": false, "temperature": 0.2}
 ```
 
 With `no_free_time` the line also has `suggestions` (how many events it suggests moving); every

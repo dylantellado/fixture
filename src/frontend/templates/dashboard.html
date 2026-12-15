@@ -38,12 +38,12 @@
   {% if not auto.can_draft or not tracking.can_book %}
   <section class="setup-banner">
     <div>
-      <strong>Finish setting up</strong>
+      <strong>Let Fixture do more</strong>
       <span class="muted small">{% if not auto.can_draft %}Let Fixture put checked replies in your Gmail drafts (Google calls it "Manage drafts and send emails"; Fixture never sends). {% endif %}{% if not tracking.can_book %}Let it add meetings you approve to your calendar. It never changes your calendar on its own.{% endif %}</span>
     </div>
     <div class="setup-actions">
-      {% if not auto.can_draft %}<a class="btn-primary btn-small" href="/auth/login">Allow Gmail drafts</a>{% endif %}
-      {% if not tracking.can_book %}<a class="btn-ghost btn-small" href="/auth/login">Allow calendar events</a>{% endif %}
+      {# One Google screen asks for both permissions: tick the ones you want there. #}
+      <a class="btn-primary btn-small" href="/auth/login">Allow on Google</a>
     </div>
   </section>
   {% endif %}
@@ -61,12 +61,12 @@
       {% for n in needs_you %}
       <li class="row todo-row">
         <div class="what">
-          <span class="title">{{ n.sender }}{% if n.subject %} · <span class="sub-inline">{{ n.subject }}</span>{% endif %}</span>
+          <span class="title"><span class="with">{{ n.sender }}</span>{% if n.subject %} · <span class="sub-inline">{{ n.subject }}</span>{% endif %}</span>
           <span class="reason">{{ n.why }}</span>
         </div>
         <div class="actions">
           {% if n.draft_url %}
-          <a class="btn-draft" href="{{ n.draft_url }}" target="_blank" rel="noopener">Review draft</a>
+          <a class="btn-draft" href="{{ n.draft_url }}" target="_blank" rel="noopener">Review draft in Gmail</a>
           {% else %}
           {# Opens a tab that drafts a checked reply, puts it in Gmail drafts and opens it there (static/draft.js). #}
           <a class="btn-draft" href="/draft/{{ n.thread_id }}/{{ n.id }}" target="_blank" rel="noopener">Draft reply</a>
@@ -95,15 +95,24 @@
     {% else %}
     <ul class="list">
       {% for t in tracking.threads %}
+      {% set draft_url = auto.drafted_threads.get(t.thread_id) if t.shown_stage == "waiting_on_me" else None %}
       <li class="row track-row">
         <span class="stage-chip stage-{{ t.shown_stage }}">{{ t.stage_name }}</span>
         <div class="what">
-          <span class="title">{{ t.sender }}{% if t.subject %} · <span class="sub-inline">{{ t.subject }}</span>{% endif %}</span>
+          <span class="title"><span class="with">{{ t.with }}</span>{% if t.subject %} · <span class="sub-inline">{{ t.subject }}</span>{% endif %}</span>
           {% if t.meeting_label %}<span class="sub">{{ "Agreed: " if t.shown_stage == "time_agreed" else "" }}{{ t.meeting_label }}</span>{% endif %}
-          {% if t.why %}<span class="reason">{{ t.why }}</span>{% endif %}
+          {% if t.why %}<span class="reason">{{ t.why }}</span>
+          {% elif draft_url %}<span class="reason">Fixture's reply is waiting in your Gmail drafts.</span>{% endif %}
           {# static/tracking.js fills the panel: the tracker's live answer and, for an agreed time, the event to approve. #}
-          <div class="track" data-thread-id="{{ t.thread_id }}">
-            <button type="button" class="btn-draft btn-track">{{ "Review and add to calendar" if t.approvable else "Details" }}</button>
+          <div class="track" data-thread-id="{{ t.thread_id }}"{% if draft_url %} data-draft-url="{{ draft_url }}"{% endif %}>
+            <div class="track-actions">
+              {% if t.approvable %}
+              <button type="button" class="btn-draft btn-track" data-label="Review and add to calendar">Review and add to calendar</button>
+              {% else %}
+              {% if draft_url %}<a class="btn-draft" href="{{ draft_url }}" target="_blank" rel="noopener">Review draft in Gmail</a>{% endif %}
+              <button type="button" class="btn-ghost btn-small btn-track" data-label="Details">Details</button>
+              {% endif %}
+            </div>
             <div class="draft-panel" hidden></div>
           </div>
         </div>
@@ -277,7 +286,7 @@
     </details>
   </div>
 
-  <p class="footnote">Fixture reads your Gmail and Calendar, never sends email, and adds a meeting only after you approve it. <a href="/about">What it reads and keeps</a></p>
+  <p class="footnote">Fixture reads your Gmail and Calendar, never sends email, and adds a meeting only after you approve it. <a href="/privacy">What it reads and keeps</a></p>
 </main>
 
 <script src="{{ url_for('static', path='tracking.js') }}" defer></script>

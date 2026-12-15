@@ -1,0 +1,38 @@
+{# Form fields for the rules, shared by the settings page and first-run setup.
+   `form` comes from settings_form.form_values(), `field_errors` from settings_form.errors_by_field(),
+   `limits` from the drafter's GET /rules/defaults. #}
+
+{% macro days_table(form, field_errors) %}
+{% for m in field_errors.get("days", []) %}<p class="settings-help"><span class="field-error">{{ m }}</span></p>{% endfor %}
+<table class="days">
+  {% for d in form.days %}
+  <tr class="{{ 'has-error' if field_errors.get(d.key) }}">
+    <th scope="row"><label><input type="checkbox" name="{{ d.key }}_on" value="1" {% if d.on %}checked{% endif %}> {{ d.name }}</label></th>
+    <td><input type="time" name="{{ d.key }}_start" value="{{ d.start }}" aria-label="{{ d.name }} start"></td>
+    <td class="muted">to</td>
+    <td><input type="time" name="{{ d.key }}_end" value="{{ d.end }}" aria-label="{{ d.name }} end"></td>
+    <td>{% for m in field_errors.get(d.key, []) %}<span class="field-error">{{ m }}</span>{% endfor %}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% endmacro %}
+
+{% macro number_fields(form, limits, field_errors) %}
+<div class="fields">
+  {% for name, help, step in [
+      ("buffer_minutes", "Kept free before and after Fixed and Protected events (none around Flexible ones).", "5"),
+      ("min_notice_hours", "The earliest time Fixture offers, counted from now.", "0.5"),
+      ("horizon_days", "Fixture offers times up to this many days ahead.", "1"),
+      ("default_meeting_minutes", "Used when the email doesn't say how long the meeting is.", "5")] %}
+  <label class="field {{ 'has-error' if field_errors.get(name) }}">
+    <span class="field-label">{{ limits[name].label }}</span>
+    <span class="field-input">
+      <input type="number" name="{{ name }}" value="{{ form[name] }}" min="{{ limits[name].min }}" max="{{ limits[name].max }}" step="{{ step }}">
+      <span class="muted">{{ limits[name].unit }}</span>
+    </span>
+    <span class="field-help">{{ help }} {{ limits[name].min }} to {{ limits[name].max }} {{ limits[name].unit }}.</span>
+    {% for m in field_errors.get(name, []) %}<span class="field-error">{{ m }}</span>{% endfor %}
+  </label>
+  {% endfor %}
+</div>
+{% endmacro %}

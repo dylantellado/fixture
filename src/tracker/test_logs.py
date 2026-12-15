@@ -72,7 +72,7 @@ def test_an_event_is_logged_without_text_or_times(caplog):
     line = track_line(lines)
     assert line["stage"] == "time_agreed" and line["event_ready"] is True and line["attendees"] == 1
     assert line["thread_id"] == "thread-1" and line["checks_failed"] == 0
-    assert line["rules_version"].startswith("2.0+") and len(line["rules_version"]) == 12  # a hash, not the rules
+    assert line["rules_version"].startswith("2.1+") and len(line["rules_version"]) == 12  # a hash, not the rules
     assert line["busy_with_titles"] == 1 and line["rules_warnings_count"] == 0  # counts, never titles
 
 

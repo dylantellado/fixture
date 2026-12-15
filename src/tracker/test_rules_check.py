@@ -41,8 +41,8 @@ def check(rules=None, meeting=FRIDAY_2PM, calendar=(), now=NOW):
 def test_a_time_inside_the_rules_passes_with_the_defaults():
     result = check()
     assert result.problems == [] and result.warnings == []
-    assert result.detail.startswith("Follows your rules (v2.0)")
-    assert check({"buffer_minutes": 0}).detail.startswith("Follows your rules (v2.0+")
+    assert result.detail.startswith("Follows your rules (v2.1)")
+    assert check({"buffer_minutes": 0}).detail.startswith("Follows your rules (v2.1+")
 
 
 def test_hours_and_days_off_block():

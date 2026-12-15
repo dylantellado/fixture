@@ -77,15 +77,7 @@ a { color: inherit; }
 }
 .google-btn:hover { background: var(--bg); border-color: var(--muted); }
 .google-btn svg { width: 18px; height: 18px; }
-/* "Try the demo": the way in for anyone without a test account (fake mailboxes, no sign-in) */
-.login-or { margin: 14px 0; color: var(--muted); font-size: 13px; text-align: center; }
-.demo-btn {
-  display: flex; flex-direction: column; align-items: center; gap: 2px;
-  padding: 11px 16px; border-radius: 10px; background: var(--accent); color: var(--mark-ink);
-  font-weight: 500; text-decoration: none; transition: opacity 0.15s;
-}
-.demo-btn:hover { opacity: 0.9; }
-.demo-btn span { font-size: 12.5px; font-weight: 400; opacity: 0.85; }
+.login-card .notice { margin-bottom: 16px; }
 .perms { list-style: none; margin: 24px 0 0; padding: 20px 0 0; border-top: 1px solid var(--border); }
 .perms li { position: relative; padding-left: 22px; color: var(--muted); font-size: 13.5px; margin-top: 6px; }
 .perms li::before {
@@ -194,7 +186,7 @@ a { color: inherit; }
 .label-notice .warn, .notice-warn { color: var(--error); }
 .notice-warn { background: var(--error-soft); }
 .chevron { flex: none; width: 16px; height: 16px; color: var(--muted); transition: transform 0.15s; }
-details[open] .chevron { transform: rotate(180deg); }
+details[open] > summary .chevron { transform: rotate(180deg); }
 .preview { padding: 0 20px 16px; font-size: 13.5px; color: var(--muted); }
 .preview p { margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--bg); line-height: 1.55; }
 .preview .why { margin-top: 8px; padding: 0 2px; background: none; font-size: 12.5px; }
@@ -251,7 +243,7 @@ details[open] .chevron { transform: rotate(180deg); }
 .page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; }
 .page-head h1 { font-size: 28px; margin-bottom: 6px; }
 .page-head .muted { max-width: 640px; }
-.demo-badge {
+.scope-badge {
   flex: none; padding: 5px 11px; border-radius: 999px;
   background: var(--accent-soft); color: var(--accent); font-size: 12.5px; font-weight: 500;
 }
@@ -499,6 +491,13 @@ a.btn-draft { display: inline-block; text-decoration: none; }  /* "Draft reply i
 .track-row .reason { margin-top: 4px; font-size: 13px; color: var(--muted); }
 .track-row .sub { white-space: normal; }
 .track { margin-top: 10px; }
+.track-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.title .with { font-weight: 600; }
+.panel-tools { display: flex; justify-content: flex-end; align-items: baseline; gap: 12px; margin-top: 10px; }
+.panel-tools .draft-note { margin: 0; }
+.checks-fold summary { cursor: pointer; font-size: 13px; font-weight: 500; color: var(--ok); width: fit-content; }
+.checks-fold.has-failed summary { color: var(--error); }
+.checks-fold .check-list { margin-top: 6px; }
 .stage-chip {
   flex: none; width: 118px; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 500;
   text-align: center; background: var(--bg); color: var(--muted);
@@ -542,6 +541,30 @@ a.btn-draft { display: inline-block; text-decoration: none; }  /* "Draft reply i
 .default-tier { padding: 16px 20px 0; }
 .default-tier select { width: auto; }
 
+/* Delete my data (settings page) */
+.danger-card .settings-body p { color: var(--muted); }
+.danger-card .check-row { padding: 0 0 12px; }
+.btn-danger {
+  font: inherit; font-size: 14px; font-weight: 500; padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--error); background: var(--surface); color: var(--error);
+}
+.btn-danger:hover { background: var(--error-soft); }
+
+/* First-run setup (templates/setup.html) */
+.step {
+  display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; margin-right: 10px;
+  border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 12.5px; font-weight: 600;
+}
+.setup .tier { padding: 12px 20px 0; }
+.setup-more { margin: 0 20px 16px; font-size: 14px; }
+.setup-more summary { cursor: pointer; color: var(--accent); }
+.setup-more .fields { padding: 12px 0 0; }
+.suggestions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 20px 0; }
+.suggestions .chip { font: inherit; font-size: 13px; cursor: pointer; }
+.suggestions .chip:disabled { opacity: 0.5; cursor: default; }
+.check-row { display: flex; align-items: flex-start; gap: 10px; padding: 14px 20px 16px; font-size: 14px; line-height: 1.5; }
+.check-row input { margin-top: 4px; }
+
 @media (max-width: 760px) {
   .switch-row { flex-direction: column; align-items: flex-start; }
   .activity-row { flex-wrap: wrap; }
@@ -555,11 +578,7 @@ a.btn-draft { display: inline-block; text-decoration: none; }  /* "Draft reply i
 }
 .chat-card { margin-top: 24px; display: flex; flex-direction: column; overflow: visible; }
 .chat-toolbar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; padding: 14px 20px; border-bottom: 1px solid var(--border); }
-.chat-toolbar .segmented { align-self: center; }
 .segmented button:disabled { opacity: 0.5; cursor: not-allowed; }
-.chat-signin { align-self: center; }
-.chat-signin a { color: var(--accent); }
-.chat-mailbox[hidden] { display: none; }
 .chat-new { margin-left: auto; align-self: center; font: inherit; font-size: 13.5px; color: var(--ink); background: var(--surface); cursor: pointer; }
 .chat-card .alert { margin: 12px 20px 0; }
 
@@ -613,7 +632,6 @@ a.btn-draft { display: inline-block; text-decoration: none; }  /* "Draft reply i
 
 @media (max-width: 760px) {
   .chat-toolbar { padding: 12px 16px; }
-  .chat-mailbox { flex: 1 1 160px; }
   .chat-log { padding: 16px; max-height: none; min-height: 280px; }
   .msg { max-width: 92%; }
   .chat-form { padding: 12px 16px 14px; }
@@ -646,22 +664,39 @@ button.is-busy { cursor: progress; opacity: 0.75; }
 }
 .setup-banner > div:first-child { display: flex; flex-direction: column; gap: 2px; max-width: 640px; }
 .setup-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.dashboard > .card { margin-top: 20px; }
+.dashboard > .card { margin-top: 16px; }
+.intro-compact { margin-bottom: 24px; }  /* room between the status row and the first card */
+.dashboard > .notice, .dashboard > .setup-banner { margin: 0 0 16px; }
+.dashboard > .notice + .card, .dashboard > .setup-banner + .card { margin-top: 0; }
 .todo-row { align-items: center; }
 .todo-row .what { flex: 1; min-width: 0; }
 .todo-row .reason { display: block; }
 .actions { display: flex; flex: none; align-items: center; gap: 8px; }
 .actions form { display: inline; }
-.folds { display: grid; gap: 12px; margin-top: 28px; }
-.fold > summary { cursor: pointer; list-style: none; border-bottom: none; }
+/* Folded cards: the same 16px rhythm as the cards above, and a clear open/close arrow on the right. */
+.folds { display: grid; gap: 16px; margin-top: 16px; }
+.fold > summary { cursor: pointer; list-style: none; border-bottom: none; justify-content: flex-start; gap: 10px; }
 .fold > summary::-webkit-details-marker { display: none; }
-.fold > summary h2::before { content: "▸"; display: inline-block; width: 1em; color: var(--muted); transition: transform 0.15s; }
-.fold[open] > summary h2::before { transform: rotate(90deg); }
+.fold > summary:hover { background: var(--bg); }
+.fold > summary .count { margin-left: auto; }
+.fold > summary::after {
+  content: ""; flex: none; width: 7px; height: 7px; margin: 0 4px 4px 4px;
+  border-right: 1.75px solid var(--muted); border-bottom: 1.75px solid var(--muted);
+  transform: rotate(45deg); transition: transform 0.15s;
+}
+.fold[open] > summary::after { transform: rotate(-135deg); margin-bottom: -4px; }
 .fold[open] > summary { border-bottom: 1px solid var(--border); }
-.fold-tools { display: flex; justify-content: flex-end; padding: 10px 20px 0; }
+/* Filters sit inside the card's padding and wrap on narrow screens instead of spilling out. */
+.fold-tools { display: flex; padding: 12px 20px 0; }
+.fold-tools .segmented { flex-wrap: wrap; max-width: 100%; }
 @media (max-width: 640px) {
   .todo-row { flex-direction: column; align-items: stretch; }
   .actions { flex-wrap: wrap; }
+  /* Scheduling threads on a phone: the stage and the time on one line, the thread full width below. */
+  .track-row { flex-wrap: wrap; gap: 8px 12px; }
+  .track-row .meta { order: 1; margin-left: auto; flex-direction: row; align-items: center; gap: 12px; }
+  .track-row .what { order: 2; flex-basis: 100%; }
+  .track-row .title { white-space: normal; }
 }
 .folds .card { margin-top: 0; }
 .todo-row .reason { color: var(--muted); font-size: 13px; margin-top: 2px; }

@@ -54,6 +54,14 @@ def account_request(text="When am I free on Thursday?", **changes) -> dict:
     return request
 
 
+def every_day_8_to_8(request: dict) -> dict:
+    """The account request with rules for 8 AM-8 PM every day (the default hours before rules
+    version 2.1), for tests whose expected free times assume those hours."""
+    days = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+    request["schedule"]["rules"] = {"weekly_hours": {d: {"start": "08:00", "end": "20:00"} for d in days}}
+    return request
+
+
 def demo_request(text="When is my Northbridge interview?", **changes) -> dict:
     request = {"mode": "demo", "messages": [{"role": "user", "content": text}], "now": NOW, "user": dict(USER),
                "mailbox": "user_01", "schedule": None, "emails": None}

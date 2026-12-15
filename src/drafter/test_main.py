@@ -32,7 +32,7 @@ def post(request, gemini=None, embedder=None, classifier=None):
 
 def test_health():
     body = client.get("/health").json()
-    assert body["status"] == "ok" and body["rules_version"] == "2.0" and "model" in body
+    assert body["status"] == "ok" and body["rules_version"] == "2.1" and "model" in body
 
 
 def test_a_checked_draft_is_returned():
@@ -43,7 +43,7 @@ def test_a_checked_draft_is_returned():
     assert body["offered_times"][0]["start"] == "2026-11-11T10:00:00-05:00"
     assert all(c["passed"] for c in body["checks"]) and len(body["checks"]) == 7
     assert body["label"] == "new_request" and body["meeting_minutes"] == 30
-    assert body["model"] == "gemini-test" and body["rules_version"] == "2.0"
+    assert body["model"] == "gemini-test" and body["rules_version"] == "2.1"
     assert body["usage"]["gemini_calls"] == 1 and body["usage"]["input_tokens"] == 1000
     assert gemini.calls[0]["temperature"] == pipeline.TEMPERATURE
     assert f"S2: {S2}" in gemini.calls[0]["user"] and f"S1: {S1}" in gemini.calls[0]["user"]
@@ -131,7 +131,7 @@ def test_regenerate_uses_a_higher_temperature():
 def test_rule_overrides_change_the_slots_and_version():
     gemini = FakeGemini(offer_answer("S1", labels=["Wed, Nov 11, 10:00–10:30 AM EST"]))
     body = post(base_request(rules={"weekly_hours": weekly("09:00", "12:00")}), gemini).json()
-    assert body["status"] == "drafted" and body["rules_version"].startswith("2.0+")
+    assert body["status"] == "drafted" and body["rules_version"].startswith("2.1+")
     slots_section = gemini.calls[0]["user"].split("ALLOWED SLOTS (the only")[1].split("FREE WINDOWS")[0]
     assert "S1: Wed, Nov 11, 10:00–10:30 AM EST" in slots_section
     assert "PM" not in slots_section  # nothing after noon
@@ -208,7 +208,7 @@ def test_still_on_is_confirmed_only_if_the_calendar_shows_it():
 
 def test_meeting_length_from_the_email_sets_the_slots():
     gemini = FakeGemini(offer_answer("S2", labels=["Wed, Nov 11, 10:00–11:00 AM EST"]))
-    request = base_request()
+    request = base_request(rules={"weekly_hours": weekly()})  # 8:00-20:00 every day: S1 is Tue 5:30-6:30 PM
     request["thread"][0]["body"] = "Do you have an hour next week for a mock interview?"
     body = post(request, gemini).json()
     assert body["meeting_minutes"] == 60 and "MEETING LENGTH: 60 minutes (from the email)" in gemini.calls[0]["user"]
@@ -259,7 +259,7 @@ def test_event_titles_set_tiers_but_never_reach_the_model():
     prompt = gemini.calls[0]["user"] + gemini.calls[0]["system"]
     assert "S1: Tue, Nov 10, 5:00–5:30 PM EST" in prompt  # no buffer after a Flexible event
     assert "MARKER-TITLE" not in prompt and "Gym" not in prompt
-    assert body["rules_version"].startswith("2.0+")
+    assert body["rules_version"].startswith("2.1+")
 
 
 def test_no_free_time_suggests_moving_a_flexible_event():
@@ -275,7 +275,7 @@ def test_no_free_time_suggests_moving_a_flexible_event():
     [suggestion] = body["move_suggestions"]
     assert suggestion["title"] == "Study block" and suggestion["tier"] == "flexible"
     assert suggestion["needs_approval"] is False and suggestion["opens"]
-    assert suggestion["opens"][0]["start"] == "2026-11-13T08:00:00-05:00"  # Fri, the first allowed time once moved
+    assert suggestion["opens"][0]["start"] == "2026-11-13T09:00:00-05:00"  # Fri, the first allowed time once moved
 
 
 def test_bad_calendar_labels_are_422():
@@ -287,11 +287,12 @@ def test_bad_calendar_labels_are_422():
 
 def test_rules_defaults():
     body = client.get("/rules/defaults").json()
-    assert body["rules_version"] == "2.0" and body["rules"]["version"] == "2.0"
-    assert body["rules"]["weekly_hours"]["mon"] == {"start": "08:00", "end": "20:00"}
+    assert body["rules_version"] == "2.1" and body["rules"]["version"] == "2.1"
+    assert body["rules"]["weekly_hours"]["mon"] == {"start": "09:00", "end": "18:00"}
+    assert body["rules"]["weekly_hours"]["sat"] is None and body["rules"]["weekly_hours"]["sun"] is None
     assert body["limits"]["buffer_minutes"] == {"min": 0, "max": 180, "unit": "minutes",
                                                 "label": "Buffer between meetings"}
-    assert body["tiers"] == ["fixed", "protected", "flexible"] and body["description"].startswith("8:00 AM-8:00 PM")
+    assert body["tiers"] == ["fixed", "protected", "flexible"] and body["description"].startswith("Mon-Fri 9:00 AM-6:00 PM")
 
 
 def test_rules_validate_gives_the_canonical_rules_and_the_version_drafts_will_report():

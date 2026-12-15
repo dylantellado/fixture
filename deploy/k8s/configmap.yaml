@@ -37,13 +37,3 @@ data:
   # The background check (Gmail drafts and thread tracking); never sends email.
   AUTO_DRAFT: "on"
   AUTO_DRAFT_INTERVAL_SECONDS: "180"
-  # The public demo chat's limits (src/frontend/demo_limits.py): questions per visitor (IP address)
-  # per minute and per UTC day, and Gemini calls per UTC day for all visitors together. Raise the
-  # per-visitor ones for an event where many visitors share one Wi-Fi address, then
-  # `kubectl -n fixture rollout restart deployment/frontend`.
-  DEMO_CHAT_PER_MINUTE: "10"
-  DEMO_CHAT_PER_DAY: "100"
-  DEMO_GEMINI_CALLS_PER_DAY: "2000"
-  # Google's load balancer appends "<client ip>, <load balancer ip>" to X-Forwarded-For: the
-  # visitor is the 2nd entry from the right (the leftmost can be made up by the browser).
-  FORWARDED_CLIENT_INDEX: "2"

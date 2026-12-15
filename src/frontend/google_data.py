@@ -14,6 +14,7 @@ from email.utils import getaddresses, parseaddr
 from html.parser import HTMLParser
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+import requests
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
@@ -50,17 +51,42 @@ def fetch_profile(creds: Credentials) -> dict:
     }
 
 
+# Google's endpoint for revoking an app's access (OAuth 2.0 token revocation).
+REVOKE_URL = "https://oauth2.googleapis.com/revoke"
+
+
+def revoke_access(creds: Credentials) -> bool:
+    """Remove Fixture's access to this Google account ("Delete my data"). True if Google confirmed.
+
+    Revoking the refresh token (or the access token, if there's none) revokes the whole grant,
+    as if the user removed Fixture at myaccount.google.com/connections. Never raises: deleting
+    the user's data goes ahead either way, and the page then tells them where to remove access.
+    """
+    token = creds.refresh_token or creds.token
+    if not token:
+        return False
+    try:
+        response = requests.post(REVOKE_URL, data={"token": token}, timeout=10,
+                                 headers={"Content-Type": "application/x-www-form-urlencoded"})
+    except requests.RequestException:
+        return False
+    return response.status_code == 200
+
+
 def fetch_events(creds: Credentials, limit: int = 10) -> dict:
     """Return the next upcoming events across every calendar the user has checked.
 
     "Checked" means ticked in Google Calendar's sidebar (My calendars and
     Other calendars); the API reports that as selected=True.
 
-    Returns {"items": [...], "calendars": [...], "skipped": [...]}, where
-    calendars are the ones shown and skipped are names we couldn't read.
+    Returns {"items": [...], "calendars": [...], "skipped": [...], "timezone": ...}, where
+    calendars are the ones shown, skipped are names we couldn't read, and timezone is the
+    primary calendar's time zone (an IANA name, or None if Google didn't say).
     """
     service = build("calendar", "v3", credentials=creds)
-    calendars = [c for c in service.calendarList().list().execute().get("items", []) if c.get("selected")]
+    listed = service.calendarList().list().execute().get("items", [])
+    calendars = [c for c in listed if c.get("selected")]
+    primary_zone = next((c.get("timeZone") for c in listed if c.get("primary")), None)
 
     now = datetime.now(timezone.utc).isoformat()
 
@@ -113,7 +139,7 @@ def fetch_events(creds: Credentials, limit: int = 10) -> dict:
         if len(items) == limit:
             break
 
-    return {"items": items, "calendars": shown, "skipped": skipped}
+    return {"items": items, "calendars": shown, "skipped": skipped, "timezone": primary_zone}
 
 
 def fetch_emails(creds: Credentials, limit: int = 20) -> list[dict]:
@@ -123,10 +149,12 @@ def fetch_emails(creds: Credentials, limit: int = 20) -> list[dict]:
         service.users().messages().list(userId="me", labelIds=["INBOX"], maxResults=limit).execute()
     )
 
-    # Read the emails in parallel ("metadata": headers and snippet only, never the body), newest first.
+    # Read the emails in parallel ("metadata": headers and snippet only, never the body).
     ids = [item["id"] for item in listing.get("messages", [])]
     found = fetch_email_headers(creds, ids, missing_ok=False)
-    return [found[i] for i in ids]
+    # Newest first by when Gmail received each one: Gmail's list order isn't strictly by time.
+    # (sorted() is stable, so emails received at the same moment keep Gmail's order.)
+    return sorted((found[i] for i in ids), key=lambda m: m["received_ms"], reverse=True)
 
 
 def fetch_thread(creds: Credentials, thread_id: str) -> list[dict]:
@@ -180,7 +208,7 @@ def fetch_email_headers(creds: Credentials, message_ids: list[str], missing_ok: 
         service = build("gmail", "v1", credentials=creds)  # one client per thread
         try:
             message = service.users().messages().get(userId="me", id=message_id, format="metadata",
-                                                     metadataHeaders=["From", "Subject"]).execute()
+                                                     metadataHeaders=["From", "To", "Subject"]).execute()
         except HttpError:
             if not missing_ok:
                 raise
@@ -429,9 +457,12 @@ def format_email(message: dict) -> dict:
     """Turn a Gmail API message (metadata format) into the fields the dashboard shows."""
     headers = {h["name"].lower(): h["value"] for h in message.get("payload", {}).get("headers", [])}
     name, address = parseaddr(headers.get("from", ""))
+    to_name, to_address = (getaddresses([headers.get("to", "")]) or [("", "")])[0]  # the first recipient
 
-    # internalDate is when Gmail received the message, in milliseconds since 1970.
-    received = datetime.fromtimestamp(int(message.get("internalDate", 0)) / 1000).astimezone()
+    # internalDate is when Gmail received the message, in milliseconds since 1970. "date" here is
+    # in the server's zone (UTC on GKE); the dashboard redoes it in the user's zone (localize_dates).
+    received_ms = int(message.get("internalDate", 0) or 0)
+    received = datetime.fromtimestamp(received_ms / 1000).astimezone()
 
     subject = headers.get("subject") or "(no subject)"
     # Gmail's snippet is a short plain-text preview, with HTML entities like &#39;.
@@ -445,10 +476,43 @@ def format_email(message: dict) -> dict:
         "subject": subject,
         "date": format_day(received.date()),
         "received": received.isoformat(),  # the full date and time (ISO 8601), e.g. for the chat service
+        "received_ms": received_ms,
+        "sent": "SENT" in message.get("labelIds", []),  # the user sent it
+        "to": to_name or to_address,  # who it was to, for an email the user sent
         "unread": "UNREAD" in message.get("labelIds", []),
         "snippet": snippet,
         "scheduling_match": find_scheduling_keyword(f"{subject} {snippet}"),
     }
+
+
+def localize_dates(emails: list[dict], zone_name: str | None, now: datetime | None = None) -> None:
+    """Redo each email's "date" in the user's time zone (their calendar's): the time for today's
+    emails ("7:42 PM"), "Yesterday", else the day ("Fri, Oct 9"), with the year if it isn't this
+    one ("Dec 14, 2025"). Emails without received_ms keep theirs.
+
+    format_email can't do this: it doesn't know the user's zone, and the server runs in UTC, so an
+    email from this evening in New York would show as tomorrow.
+    """
+    try:
+        zone = ZoneInfo(zone_name) if zone_name else None
+    except (ZoneInfoNotFoundError, ValueError):
+        zone = None
+    if zone is None:
+        return
+    today = (now or datetime.now(timezone.utc)).astimezone(zone).date()
+    for email in emails:
+        if not email.get("received_ms"):
+            continue
+        received = datetime.fromtimestamp(email["received_ms"] / 1000, timezone.utc).astimezone(zone)
+        day = received.date()
+        if day == today:
+            email["date"] = format_time(received)
+        elif day == today - timedelta(days=1):
+            email["date"] = "Yesterday"
+        elif day.year == today.year:
+            email["date"] = format_day(day)
+        else:
+            email["date"] = f"{day:%b} {day.day}, {day.year}"  # an older year: "Dec 14, 2025"
 
 
 def find_scheduling_keyword(text: str) -> str | None:
