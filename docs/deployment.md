@@ -258,7 +258,8 @@ push to main (a merged pull request), once those pass, the **deploy** job:
 One-time setup, as a project owner: `deploy/setup_github_ci.sh`. It creates the workload identity
 pool `github` with provider `github-actions` and the service account `fixture-github-ci@`
 (Artifact Registry writer on the `fixture` repository, Kubernetes Engine developer, Vertex AI user,
-may act as `fixture-tuning@`, and read/write only under `pipeline-*` in the DVC bucket), then
+may act as `fixture-tuning@`, and read/write only under `pipeline-*` in the DVC bucket, where it
+may list only with a `pipeline-` prefix), then
 prints these to set in GitHub (**Settings → Secrets and variables → Actions**):
 
 | Name | Kind | Value |
