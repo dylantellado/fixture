@@ -13,7 +13,8 @@
 #        - Kubernetes Engine developer (apply manifests, wait for rollouts)
 #        - Vertex AI user, and acting as fixture-tuning@ (start a retraining run after a code change)
 #        - read/write in the DVC bucket, but only under pipeline-* (inputs check, compiled
-#          templates); not the DVC store itself, which may hold real email (rule 6 in
+#          templates), and listing only with a pipeline- prefix (gcloud storage cp lists the
+#          destination first); not the DVC store itself, which may hold real email (rule 6 in
 #          docs/data/versions.md)
 #   It prints the two GitHub secrets and the variable to set (with `gh`, or in the repo's settings).
 set -euo pipefail
@@ -57,6 +58,12 @@ gcloud iam service-accounts add-iam-policy-binding "$TUNING_SA" --project "$PROJ
 gcloud storage buckets add-iam-policy-binding "$DVC_BUCKET" --member "serviceAccount:$CI_SA" \
   --role roles/storage.objectUser \
   --condition "expression=resource.name.startsWith('projects/_/buckets/${DVC_BUCKET#gs://}/objects/pipeline-'),title=pipeline-folders-only" >/dev/null
+# Listing is checked on the bucket, not on objects, so the condition above never allows it. This
+# one does, but only for a list whose prefix starts with pipeline- (the attribute is empty for any
+# other request). The ^;^ makes ; the separator, because the expression contains a comma.
+gcloud storage buckets add-iam-policy-binding "$DVC_BUCKET" --member "serviceAccount:$CI_SA" \
+  --role roles/storage.objectViewer \
+  --condition "^;^expression=api.getAttribute('storage.googleapis.com/objectListPrefix', '').startsWith('pipeline-');title=pipeline-list-only" >/dev/null
 
 provider_name="projects/$number/locations/global/workloadIdentityPools/$pool/providers/$provider"
 ip="$(gcloud compute addresses describe "$STATIC_IP_NAME" --global --project "$PROJECT_ID" --format 'value(address)')"
