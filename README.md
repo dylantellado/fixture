@@ -4,8 +4,8 @@ An autonomous scheduling assistant for students who are recruiting or networking
 
 Seven Python services (FastAPI), run with Docker Compose on a laptop and on Kubernetes (GKE) in the cloud.
 
-**Live app:** https://34-107-217-80.sslip.io (GKE; [how it's deployed](docs/deployment.md)); QR code in [`docs/ms5/qr.png`](docs/ms5/qr.png). Sign in with a
-Google account listed as a test user; the first sign-in asks for your hours and rules once ([Usage](#usage)).
+**Live app:** https://34-107-217-80.sslip.io (GKE; [how it's deployed](docs/deployment.md)); QR code in [`docs/ms5/qr.png`](docs/ms5/qr.png). Sign in with any
+Google account (Google shows an "unverified app" warning first; see [Known issues](#known-issues-and-limitations)); the first sign-in asks for your hours and rules once ([Usage](#usage)).
 
 ## MS5: Kubernetes, CI/CD and the ML workflow
 
@@ -45,8 +45,8 @@ Where each Milestone 5 requirement lives. The earlier milestones are [further do
 - **DVC** for the data: `uv tool install "dvc[gs]==3.67.1"` (the bucket is readable by project
   owners and editors).
 - `secrets/web_credentials.json`, the "Fixture Web" OAuth client, from a teammate (never commit it).
-- To sign in to the web app: a Google account listed as a **test user** on the OAuth consent screen.
-  Every page except sign-in, About and Privacy needs it.
+- To sign in to the web app: any Google account (the app is published but unverified, so Google shows
+  a warning first). Every page except sign-in, About and Privacy needs it.
 - To deploy: project owner rights, `kubectl` and `gke-gcloud-auth-plugin`
   (`gcloud components install kubectl gke-gcloud-auth-plugin`); see [Deploy to the cloud](#deploy-to-the-cloud-gke).
 
@@ -146,7 +146,7 @@ below works on both (the deployed services other than the web app are internal: 
 
 ### Your account
 
-You need a Google account listed as a test user (see [Known issues](#known-issues-and-limitations)).
+Any Google account can sign in, after Google's "unverified app" warning (see [Known issues](#known-issues-and-limitations)).
 
 1. **Sign in with Google** and allow reading Gmail and Calendar. Optionally allow **Gmail drafts**
    and **adding approved events** (without them Fixture stays read-only).
@@ -211,9 +211,9 @@ Every request and response shape: the [Data contract](#data-contract).
 
 ## Known issues and limitations
 
-- **Google sign-in is limited to test users.** The OAuth consent screen is in Testing mode: only
-  listed test users can sign in, and their logins expire after about 7 days (sign in again).
-  Opening it to everyone needs Google's verification of the Gmail and Calendar permissions (restricted
+- **Google sign-in shows an "unverified app" warning.** The OAuth app is published (In production)
+  but not verified by Google: anyone with a Google account can sign in after clicking past Google's
+  warning, up to a lifetime cap of 100 users. Removing the warning needs Google's verification of the Gmail and Calendar permissions (restricted
   scopes, so a security assessment too), a domain we own and a privacy contact address.
 - **The hostname is a placeholder.** `<IP>.sslip.io` depends on a free third-party DNS service, the
   certificate takes up to an hour after the first deploy, and a new cluster gets a new IP, so a new
@@ -492,14 +492,15 @@ One-time setup by a project owner (Google Cloud console, project `fixture-ac215-
 
 1. **Google Auth Platform → Data Access → Add or remove scopes**: add
    `https://www.googleapis.com/auth/gmail.compose` (filter for "gmail.compose"), click **Update**,
-   then **Save**. It's a restricted scope; in Testing mode that needs no verification.
-2. **Google Auth Platform → Audience**: check that every person who'll use it is a **test user**.
+   then **Save**. It's a restricted scope; unverified apps may use it, with Google's warning and a 100-user cap.
+2. **Google Auth Platform → Audience**: the publishing status is **In production** (it was **Testing**
+   earlier in the course, when only listed test users could sign in).
 
 Each user then signs in again: **Sign out** (top right) and **Continue with Google**, or click
 **Allow Gmail drafts** on the dashboard. On Google's screen, tick **"Manage drafts and send
 emails"** (plus the read-only Calendar and Gmail ones). Auto-drafting turns on at once, for email
-that arrives from then on; pause it on the dashboard or the settings page. Testing-mode logins
-expire after about 7 days; when one does, auto-drafting stops until you sign in again.
+that arrives from then on; pause it on the dashboard or the settings page. If a login expires or
+is revoked, auto-drafting stops until you sign in again.
 
 ## Your rules (settings page)
 
@@ -594,9 +595,9 @@ One-time setup by a project owner (Google Cloud console, project `fixture-ac215-
 
 1. **Google Auth Platform → Data Access → Add or remove scopes**: add
    `https://www.googleapis.com/auth/calendar.events.owned` (filter for "calendar.events.owned"),
-   click **Update**, then **Save**. It's a sensitive scope; in Testing mode that needs no
-   verification.
-2. **Google Auth Platform → Audience**: check that every person who'll use it is a **test user**.
+   click **Update**, then **Save**. It's a sensitive scope; unverified apps may use it,
+   with Google's warning.
+2. **Google Auth Platform → Audience**: the publishing status is **In production**.
 
 Each user then signs in again (**Sign out**, then **Continue with Google**, or **Allow calendar
 events** on the dashboard) and ticks that permission on Google's screen.
