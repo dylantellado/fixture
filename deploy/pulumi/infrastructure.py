@@ -56,6 +56,18 @@ def create(settings: Settings) -> Infrastructure:
         location=settings.region,
         format="DOCKER",
         description="Fixture service images",
+        # The cleanup rules src/classifier/cloud/setup.sh set on this shared repository in MS3:
+        # keep the 5 newest images of each service, delete the rest after 30 days. Listed here so
+        # `pulumi up` keeps them (the first preview against the real project would have removed them).
+        cleanup_policies=[
+            gcp.artifactregistry.RepositoryCleanupPolicyArgs(
+                id="keep-5-newest", action="KEEP",
+                most_recent_versions=gcp.artifactregistry.RepositoryCleanupPolicyMostRecentVersionsArgs(keep_count=5)),
+            gcp.artifactregistry.RepositoryCleanupPolicyArgs(
+                id="delete-old", action="DELETE",
+                condition=gcp.artifactregistry.RepositoryCleanupPolicyConditionArgs(tag_state="ANY", older_than="2592000s")),
+        ],
+        cleanup_policy_dry_run=False,
         opts=pulumi.ResourceOptions.merge(after_apis, kept),
     )
 

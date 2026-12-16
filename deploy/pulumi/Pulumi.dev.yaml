@@ -9,3 +9,6 @@ config:
   fixture:namespace: fixture
   fixture:repository: fixture
   fixture:static_ip_name: fixture-ip
+  fixture:image_tag: 8748e24d086f
+  fixture:classifier_image: us-east1-docker.pkg.dev/fixture-ac215-96dhbm/fixture/classifier:73c15490a14a
+encryptionsalt: v1:Ti1dez/DDSU=:v1:kB52dCfnfNQnhi82:eaKG84Iy9FjTXkEvbDgYZG4JYmblHQ==

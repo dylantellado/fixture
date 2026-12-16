@@ -1,0 +1,1207 @@
+# pulumi preview --diff, after the import and pinning image_tag and classifier_image to what runs
+# deploy/pulumi, stack dev, 2026-12-15T23:54:37Z. Result: the 13 Google Cloud resources unchanged, no replacement anywhere;
+# the 30 Kubernetes objects show as create, which with server-side apply adopts the existing objects in place.
+# (The first preview wanted to remove the image registry's cleanup rules; infrastructure.py now lists them.)
+
+Previewing update (dev):
+  pulumi:pulumi:Stack: (same)
+    [urn=urn:pulumi:dev::fixture::pulumi:pulumi:Stack::fixture-dev]
+    + pulumi:providers:kubernetes: (create)
+        [urn=urn:pulumi:dev::fixture::pulumi:providers:kubernetes::gke]
+        enableConfigMapMutable: "true"
+        enableServerSideApply : "true"
+        kubeconfig            : [secret]
+        version               : "4.35.2"
+    + kubernetes:yaml:ConfigGroup: (create)
+        [urn=urn:pulumi:dev::fixture::kubernetes:yaml:ConfigGroup::namespace]
+    + kubernetes:yaml:ConfigGroup: (create)
+        [urn=urn:pulumi:dev::fixture::kubernetes:yaml:ConfigGroup::app]
+        + kubernetes:yaml:ConfigFile: (create)
+            [urn=urn:pulumi:dev::fixture::kubernetes:yaml:ConfigGroup$kubernetes:yaml:ConfigFile::/Users/willsherwood/code-workspace/fixture-ms5-evidence/deploy/k8s/namespace.yaml]
+        + kubernetes:core/v1:ConfigMap: (create)
+            [urn=urn:pulumi:dev::fixture::kubernetes:yaml:ConfigGroup$kubernetes:core/v1:ConfigMap::fixture/fixture-config]
+            [provider=urn:pulumi:dev::fixture::pulumi:providers:kubernetes::gke::04da6b54-80e4-46f7-96ec-b56ff0331ba9]
+            apiVersion: "v1"
+            data      : {
+                API_URL                    : "http://api:8000"
+                AUTO_DRAFT                 : "on"
+                AUTO_DRAFT_INTERVAL_SECONDS: "180"
+                CHAT_THINKING_BUDGET       : "512"
+                CHAT_URL                   : "http://chat:8005"
+                CHROMA_HOST                : "chromadb"
+                CHROMA_PORT                : "8001"
+                CLASSIFIER_THINKING_BUDGET : "128"
+                CLASSIFIER_URL             : "http://classifier:8002"
+                DRAFTER_THINKING_BUDGET    : "512"
+                DRAFTER_URL                : "http://drafter:8003"
+                EMBEDDING_LOCATION         : "us-central1"
+                EMBEDDING_MODEL            : "gemini-embedding-001"
+                GEMINI_MODEL               : "gemini-3.8-flash"
+                GOOGLE_CLOUD_LOCATION      : "global"
+                GOOGLE_CLOUD_PROJECT       : "fixture-ac215-96dhbm"
+                REDIRECT_URI               : "https://34-107-217-80.sslip.io/auth/callback"
+                TRACKER_THINKING_BUDGET    : "512"
+                TRACKER_URL                : "http://tracker:8004"
+            }
+            kind      : "ConfigMap"
+            metadata  : {
+                annotations: {
+                    pulumi.com/patchForce: "true"
+                }
+                name       : "fixture-config"
+                namespace  : "fixture"
+            }
+            + kubernetes:core/v1:Namespace: (create)
+                [urn=urn:pulumi:dev::fixture::kubernetes:yaml:ConfigGroup$kubernetes:yaml:ConfigFile$kubernetes:core/v1:Namespace::fixture]
+                [provider=urn:pulumi:dev::fixture::pulumi:providers:kubernetes::gke::04da6b54-80e4-46f7-96ec-b56ff0331ba9]
+                apiVersion: "v1"
+                kind      : "Namespace"
+                metadata  : {
+                    annotations: {
+                        pulumi.com/patchForce: "true"
+                    }
+                    labels     : {
+                        app.kubernetes.io/part-of: "fixture"
+                    }
+                    name       : "fixture"
+                }
+        + kubernetes:core/v1:ServiceAccount: (create)
+            [urn=urn:pulumi:dev::fixture::kubernetes:yaml:ConfigGroup$kubernetes:core/v1:ServiceAccount::fixture/fixture-vertex]
+            [provider=urn:pulumi:dev::fixture::pulumi:providers:kubernetes::gke::04da6b54-80e4-46f7-96ec-b56ff0331ba9]
+            apiVersion                  : "v1"
+            automountServiceAccountToken: false
+            kind                        : "ServiceAccount"
+            metadata                    : {
+                annotations: {
+                    iam.gke.io/gcp-service-account: "fixture-gke@fixture-ac215-96dhbm.iam.gserviceaccount.com"
+                    pulumi.com/patchForce         : "true"
+                }
+                name       : "fixture-vertex"
+                namespace  : "fixture"
+            }
+        + kubernetes:core/v1:ServiceAccount: (create)
+            [urn=urn:pulumi:dev::fixture::kubernetes:yaml:ConfigGroup$kubernetes:core/v1:ServiceAccount::fixture/fixture-basic]
+            [provider=urn:pulumi:dev::fixture::pulumi:providers:kubernetes::gke::04da6b54-80e4-46f7-96ec-b56ff0331ba9]
+            apiVersion                  : "v1"
+            automountServiceAccountToken: false
+            kind                        : "ServiceAccount"
+            metadata                    : {
+                annotations: {
+                    pulumi.com/patchForce: "true"
+                }
+                name       : "fixture-basic"
+                namespace  : "fixture"
+            }
+        + kubernetes:networking.gke.io/v1:ManagedCertificate: (create)
+            [urn=urn:pulumi:dev::fixture::kubernetes:yaml:ConfigGroup$kubernetes:networking.gke.io/v1:ManagedCertificate::fixture/fixture-cert]
+            [provider=urn:pulumi:dev::fixture::pulumi:providers:kubernetes::gke::04da6b54-80e4-46f7-96ec-b56ff0331ba9]
+            apiVersion: "networking.gke.io/v1"
+            kind      : "ManagedCertificate"
+            metadata  : {
+                annotations: {
+                    pulumi.com/patchForce: "true"
+                }
+                name       : "fixture-cert"
+                namespace  : "fixture"
+            }
+            spec      : {
+                domains: [
+                    [0]: "34-107-217-80.sslip.io"
+                ]
+            }
+        + kubernetes:networking.gke.io/v1beta1:FrontendConfig: (create)
+            [urn=urn:pulumi:dev::fixture::kubernetes:yaml:ConfigGroup$kubernetes:networking.gke.io/v1beta1:FrontendConfig::fixture/fixture-frontend-config]
+            [provider=urn:pulumi:dev::fixture::pulumi:providers:kubernetes::gke::04da6b54-80e4-46f7-96ec-b56ff0331ba9]
+            apiVersion: "networking.gke.io/v1beta1"
+            kind      : "FrontendConfig"
+            metadata  : {
+                annotations: {
+                    pulumi.com/patchForce: "true"
+                }
+                name       : "fixture-frontend-config"
+                namespace  : "fixture"
+            }
+            spec      : {
+                redirectToHttps: {
+                    enabled: true
+                }
+            }
+        + kubernetes:networking.k8s.io/v1:Ingress: (create)
+            [urn=urn:pulumi:dev::fixture::kubernetes:yaml:ConfigGroup$kubernetes:networking.k8s.io/v1:Ingress::fixture/fixture]
+            [provider=urn:pulumi:dev::fixture::pulumi:providers:kubernetes::gke::04da6b54-80e4-46f7-96ec-b56ff0331ba9]
+            apiVersion: "networking.k8s.io/v1"
+            kind      : "Ingress"
+            metadata  : {
+                annotations: {
+                    kubernetes.io/ingress.class                : "gce"
+                    kubernetes.io/ingress.global-static-ip-name: "fixture-ip"
+                    networking.gke.io/managed-certificates     : "fixture-cert"
+                    networking.gke.io/v1beta1.FrontendConfig   : "fixture-frontend-config"
+                    pulumi.com/patchForce                      : "true"
+                }
+                name       : "fixture"
+                namespace  : "fixture"
+            }
+            spec      : {
+                defaultBackend: {
+                    service: {
+                        name: "frontend"
+                        port: {
+                            number: 8501
+                        }
+                    }
+                }
+            }
+        + kubernetes:core/v1:PersistentVolumeClaim: (create)
+            [urn=urn:pulumi:dev::fixture::kubernetes:yaml:ConfigGroup$kubernetes:core/v1:PersistentVolumeClaim::fixture/chroma-data]
+            [provider=urn:pulumi:dev::fixture::pulumi:providers:kubernetes::gke::04da6b54-80e4-46f7-96ec-b56ff0331ba9]
+            apiVersion: "v1"
+            kind      : "PersistentVolumeClaim"
+            metadata  : {
+                annotations: {
+                    pulumi.com/patchForce: "true"
+                }
+                labels     : {
+                    app: "chromadb"
+                }
+                name       : "chroma-data"
+                namespace  : "fixture"
+            }
+            spec      : {
+                accessModes     : [
+                    [0]: "ReadWriteOnce"
+                ]
+                resources       : {
+                    requests: {
+                        storage: "5Gi"
+                    }
+                }
+                storageClassName: "standard-rwo"
+            }
+        + kubernetes:apps/v1:Deployment: (create)
+            [urn=urn:pulumi:dev::fixture::kubernetes:yaml:ConfigGroup$kubernetes:apps/v1:Deployment::fixture/chromadb]
+            [provider=urn:pulumi:dev::fixture::pulumi:providers:kubernetes::gke::04da6b54-80e4-46f7-96ec-b56ff0331ba9]
+            apiVersion: "apps/v1"
+            kind      : "Deployment"
+            metadata  : {
+                annotations: {
+                    pulumi.com/patchForce: "true"
+                }
+                labels     : {
+                    app: "chromadb"
+                }
+                name       : "chromadb"
+                namespace  : "fixture"
+            }
+            spec      : {
+                replicas: 1
+                selector: {
+                    matchLabels: {
+                        app: "chromadb"
+                    }
+                }
+                strategy: {
+                    type: "Recreate"
+                }
+                template: {
+                    metadata: {
+                        labels: {
+                            app: "chromadb"
+                        }
+                    }
+                    spec    : {
+                        containers        : [
+                            [0]: {
+                                image          : "chromadb/chroma:1.5.9"
+                                livenessProbe  : {
+                                    failureThreshold   : 3
+                                    httpGet            : {
+                                        path: "/api/v2/heartbeat"
+                                        port: "http"
+                                    }
+                                    initialDelaySeconds: 20
+                                    periodSeconds      : 20
+                                }
+                                name           : "chromadb"
+                                ports          : [
+                                    [0]: {
+                                        containerPort: 8000
+                                        name         : "http"
+                                    }
+                                ]
+                                readinessProbe : {
+                                    failureThreshold: 3
+                                    httpGet         : {
+                                        path: "/api/v2/heartbeat"
+                                        port: "http"
+                                    }
+                                    periodSeconds   : 10
+                                }
+                                resources      : {
+                                    limits  : {
+                                        cpu   : "500m"
+                                        memory: "1Gi"
+                                    }
+                                    requests: {
+                                        cpu   : "250m"
+                                        memory: "512Mi"
+                                    }
+                                }
+                                securityContext: {
+                                    allowPrivilegeEscalation: false
+                                }
+                                volumeMounts   : [
+                                    [0]: {
+                                        mountPath: "/data"
+                                        name     : "data"
+                                    }
+                                ]
+                            }
+                        ]
+                        enableServiceLinks: false
+                        serviceAccountName: "fixture-basic"
+                        volumes           : [
+                            [0]: {
+                                name                 : "data"
+                                persistentVolumeClaim: {
+                                    claimName: "chroma-data"
+                                }
+                            }
+                        ]
+                    }
+                }
+            }
+        + kubernetes:core/v1:Service: (create)
+            [urn=urn:pulumi:dev::fixture::kubernetes:yaml:ConfigGroup$kubernetes:core/v1:Service::fixture/chromadb]
+            [provider=urn:pulumi:dev::fixture::pulumi:providers:kubernetes::gke::04da6b54-80e4-46f7-96ec-b56ff0331ba9]
+            apiVersion: "v1"
+            kind      : "Service"
+            metadata  : {
+                annotations: {
+                    pulumi.com/patchForce: "true"
+                }
+                labels     : {
+                    app: "chromadb"
+                }
+                name       : "chromadb"
+                namespace  : "fixture"
+            }
+            spec      : {
+                ports   : [
+                    [0]: {
+                        name      : "http"
+                        port      : 8001
+                        targetPort: "http"
+                    }
+                ]
+                selector: {
+                    app: "chromadb"
+                }
+            }
+        + kubernetes:apps/v1:Deployment: (create)
+            [urn=urn:pulumi:dev::fixture::kubernetes:yaml:ConfigGroup$kubernetes:apps/v1:Deployment::fixture/api]
+            [provider=urn:pulumi:dev::fixture::pulumi:providers:kubernetes::gke::04da6b54-80e4-46f7-96ec-b56ff0331ba9]
+            apiVersion: "apps/v1"
+            kind      : "Deployment"
+            metadata  : {
+                annotations: {
+                    pulumi.com/patchForce: "true"
+                }
+                labels     : {
+                    app: "api"
+                }
+                name       : "api"
+                namespace  : "fixture"
+            }
+            spec      : {
+                replicas: 1
+                selector: {
+                    matchLabels: {
+                        app: "api"
+                    }
+                }
+                template: {
+                    metadata: {
+                        labels: {
+                            app: "api"
+                        }
+                    }
+                    spec    : {
+                        containers        : [
+                            [0]: {
+                                envFrom        : [
+                                    [0]: {
+                                        configMapRef: {
+                                            name: "fixture-config"
+                                        }
+                                    }
+                                ]
+                                image          : "us-east1-docker.pkg.dev/fixture-ac215-96dhbm/fixture/api:8748e24d086f"
+                                livenessProbe  : {
+                                    failureThreshold   : 3
+                                    httpGet            : {
+                                        path: "/health"
+                                        port: "http"
+                                    }
+                                    initialDelaySeconds: 15
+                                    periodSeconds      : 20
+                                }
+                                name           : "api"
+                                ports          : [
+                                    [0]: {
+                                        containerPort: 8000
+                                        name         : "http"
+                                    }
+                                ]
+                                readinessProbe : {
+                                    failureThreshold: 3
+                                    httpGet         : {
+                                        path: "/health"
+                                        port: "http"
+                                    }
+                                    periodSeconds   : 10
+                                }
+                                resources      : {
+                                    limits  : {
+                                        cpu   : "500m"
+                                        memory: "1Gi"
+                                    }
+                                    requests: {
+                                        cpu   : "250m"
+                                        memory: "512Mi"
+                                    }
+                                }
+                                securityContext: {
+                                    allowPrivilegeEscalation: false
+                                }
+                            }
+                        ]
+                        enableServiceLinks: false
+                        serviceAccountName: "fixture-vertex"
+                    }
+                }
+            }
+        + kubernetes:core/v1:Service: (create)
+            [urn=urn:pulumi:dev::fixture::kubernetes:yaml:ConfigGroup$kubernetes:core/v1:Service::fixture/api]
+            [provider=urn:pulumi:dev::fixture::pulumi:providers:kubernetes::gke::04da6b54-80e4-46f7-96ec-b56ff0331ba9]
+            apiVersion: "v1"
+            kind      : "Service"
+            metadata  : {
+                annotations: {
+                    pulumi.com/patchForce: "true"
+                }
+                labels     : {
+                    app: "api"
+                }
+                name       : "api"
+                namespace  : "fixture"
+            }
+            spec      : {
+                ports   : [
+                    [0]: {
+                        name      : "http"
+                        port      : 8000
+                        targetPort: "http"
+                    }
+                ]
+                selector: {
+                    app: "api"
+                }
+            }
+        + kubernetes:autoscaling/v2:HorizontalPodAutoscaler: (create)
+            [urn=urn:pulumi:dev::fixture::kubernetes:yaml:ConfigGroup$kubernetes:autoscaling/v2:HorizontalPodAutoscaler::fixture/api]
+            [provider=urn:pulumi:dev::fixture::pulumi:providers:kubernetes::gke::04da6b54-80e4-46f7-96ec-b56ff0331ba9]
+            apiVersion: "autoscaling/v2"
+            kind      : "HorizontalPodAutoscaler"
+            metadata  : {
+                annotations: {
+                    pulumi.com/patchForce: "true"
+                }
+                name       : "api"
+                namespace  : "fixture"
+            }
+            spec      : {
+                maxReplicas   : 3
+                metrics       : [
+                    [0]: {
+                        resource: {
+                            name  : "cpu"
+                            target: {
+                                averageUtilization: 70
+                                type              : "Utilization"
+                            }
+                        }
+                        type    : "Resource"
+                    }
+                ]
+                minReplicas   : 1
+                scaleTargetRef: {
+                    apiVersion: "apps/v1"
+                    kind      : "Deployment"
+                    name      : "api"
+                }
+            }
+        + kubernetes:apps/v1:Deployment: (create)
+            [urn=urn:pulumi:dev::fixture::kubernetes:yaml:ConfigGroup$kubernetes:apps/v1:Deployment::fixture/chat]
+            [provider=urn:pulumi:dev::fixture::pulumi:providers:kubernetes::gke::04da6b54-80e4-46f7-96ec-b56ff0331ba9]
+            apiVersion: "apps/v1"
+            kind      : "Deployment"
+            metadata  : {
+                annotations: {
+                    pulumi.com/patchForce: "true"
+                }
+                labels     : {
+                    app: "chat"
+                }
+                name       : "chat"
+                namespace  : "fixture"
+            }
+            spec      : {
+                replicas: 1
+                selector: {
+                    matchLabels: {
+                        app: "chat"
+                    }
+                }
+                template: {
+                    metadata: {
+                        labels: {
+                            app: "chat"
+                        }
+                    }
+                    spec    : {
+                        containers        : [
+                            [0]: {
+                                envFrom        : [
+                                    [0]: {
+                                        configMapRef: {
+                                            name: "fixture-config"
+                                        }
+                                    }
+                                ]
+                                image          : "us-east1-docker.pkg.dev/fixture-ac215-96dhbm/fixture/chat:8748e24d086f"
+                                livenessProbe  : {
+                                    failureThreshold   : 3
+                                    httpGet            : {
+                                        path: "/health"
+                                        port: "http"
+                                    }
+                                    initialDelaySeconds: 15
+                                    periodSeconds      : 20
+                                }
+                                name           : "chat"
+                                ports          : [
+                                    [0]: {
+                                        containerPort: 8005
+                                        name         : "http"
+                                    }
+                                ]
+                                readinessProbe : {
+                                    failureThreshold: 3
+                                    httpGet         : {
+                                        path: "/health"
+                                        port: "http"
+                                    }
+                                    periodSeconds   : 10
+                                }
+                                resources      : {
+                                    limits  : {
+                                        cpu   : "500m"
+                                        memory: "1Gi"
+                                    }
+                                    requests: {
+                                        cpu   : "250m"
+                                        memory: "512Mi"
+                                    }
+                                }
+                                securityContext: {
+                                    allowPrivilegeEscalation: false
+                                }
+                            }
+                        ]
+                        enableServiceLinks: false
+                        serviceAccountName: "fixture-vertex"
+                    }
+                }
+            }
+        + kubernetes:autoscaling/v2:HorizontalPodAutoscaler: (create)
+            [urn=urn:pulumi:dev::fixture::kubernetes:yaml:ConfigGroup$kubernetes:autoscaling/v2:HorizontalPodAutoscaler::fixture/chat]
+            [provider=urn:pulumi:dev::fixture::pulumi:providers:kubernetes::gke::04da6b54-80e4-46f7-96ec-b56ff0331ba9]
+            apiVersion: "autoscaling/v2"
+            kind      : "HorizontalPodAutoscaler"
+            metadata  : {
+                annotations: {
+                    pulumi.com/patchForce: "true"
+                }
+                name       : "chat"
+                namespace  : "fixture"
+            }
+            spec      : {
+                maxReplicas   : 3
+                metrics       : [
+                    [0]: {
+                        resource: {
+                            name  : "cpu"
+                            target: {
+                                averageUtilization: 70
+                                type              : "Utilization"
+                            }
+                        }
+                        type    : "Resource"
+                    }
+                ]
+                minReplicas   : 1
+                scaleTargetRef: {
+                    apiVersion: "apps/v1"
+                    kind      : "Deployment"
+                    name      : "chat"
+                }
+            }
+        + kubernetes:core/v1:Service: (create)
+            [urn=urn:pulumi:dev::fixture::kubernetes:yaml:ConfigGroup$kubernetes:core/v1:Service::fixture/chat]
+            [provider=urn:pulumi:dev::fixture::pulumi:providers:kubernetes::gke::04da6b54-80e4-46f7-96ec-b56ff0331ba9]
+            apiVersion: "v1"
+            kind      : "Service"
+            metadata  : {
+                annotations: {
+                    pulumi.com/patchForce: "true"
+                }
+                labels     : {
+                    app: "chat"
+                }
+                name       : "chat"
+                namespace  : "fixture"
+            }
+            spec      : {
+                ports   : [
+                    [0]: {
+                        name      : "http"
+                        port      : 8005
+                        targetPort: "http"
+                    }
+                ]
+                selector: {
+                    app: "chat"
+                }
+            }
+        + kubernetes:core/v1:PersistentVolumeClaim: (create)
+            [urn=urn:pulumi:dev::fixture::kubernetes:yaml:ConfigGroup$kubernetes:core/v1:PersistentVolumeClaim::fixture/frontend-data]
+            [provider=urn:pulumi:dev::fixture::pulumi:providers:kubernetes::gke::04da6b54-80e4-46f7-96ec-b56ff0331ba9]
+            apiVersion: "v1"
+            kind      : "PersistentVolumeClaim"
+            metadata  : {
+                annotations: {
+                    pulumi.com/patchForce: "true"
+                }
+                labels     : {
+                    app: "frontend"
+                }
+                name       : "frontend-data"
+                namespace  : "fixture"
+            }
+            spec      : {
+                accessModes     : [
+                    [0]: "ReadWriteOnce"
+                ]
+                resources       : {
+                    requests: {
+                        storage: "1Gi"
+                    }
+                }
+                storageClassName: "standard-rwo"
+            }
+        + kubernetes:apps/v1:Deployment: (create)
+            [urn=urn:pulumi:dev::fixture::kubernetes:yaml:ConfigGroup$kubernetes:apps/v1:Deployment::fixture/frontend]
+            [provider=urn:pulumi:dev::fixture::pulumi:providers:kubernetes::gke::04da6b54-80e4-46f7-96ec-b56ff0331ba9]
+            apiVersion: "apps/v1"
+            kind      : "Deployment"
+            metadata  : {
+                annotations: {
+                    pulumi.com/patchForce: "true"
+                }
+                labels     : {
+                    app: "frontend"
+                }
+                name       : "frontend"
+                namespace  : "fixture"
+            }
+            spec      : {
+                replicas: 1
+                selector: {
+                    matchLabels: {
+                        app: "frontend"
+                    }
+                }
+                strategy: {
+                    type: "Recreate"
+                }
+                template: {
+                    metadata: {
+                        labels: {
+                            app: "frontend"
+                        }
+                    }
+                    spec    : {
+                        containers        : [
+                            [0]: {
+                                command        : [
+                                    [0]: "uvicorn"
+                                    [1]: "main:app"
+                                    [2]: "--host"
+                                    [3]: "0.0.0.0"
+                                    [4]: "--port"
+                                    [5]: "8501"
+                                    [6]: "--proxy-headers"
+                                    [7]: "--forwarded-allow-ips"
+                                    [8]: "*"
+                                ]
+                                env            : [
+                                    [0]: {
+                                        name : "SECRETS_DIR"
+                                        value: "/run/secrets"
+                                    }
+                                    [1]: {
+                                        name : "DATA_DIR"
+                                        value: "/data"
+                                    }
+                                ]
+                                envFrom        : [
+                                    [0]: {
+                                        configMapRef: {
+                                            name: "fixture-config"
+                                        }
+                                    }
+                                    [1]: {
+                                        secretRef: {
+                                            name: "fixture-web-secrets"
+                                        }
+                                    }
+                                ]
+                                image          : "us-east1-docker.pkg.dev/fixture-ac215-96dhbm/fixture/frontend:8748e24d086f"
+                                livenessProbe  : {
+                                    failureThreshold   : 3
+                                    httpGet            : {
+                                        path: "/health"
+                                        port: "http"
+                                    }
+                                    initialDelaySeconds: 15
+                                    periodSeconds      : 20
+                                }
+                                name           : "frontend"
+                                ports          : [
+                                    [0]: {
+                                        containerPort: 8501
+                                        name         : "http"
+                                    }
+                                ]
+                                readinessProbe : {
+                                    failureThreshold: 3
+                                    httpGet         : {
+                                        path: "/health"
+                                        port: "http"
+                                    }
+                                    periodSeconds   : 10
+                                }
+                                resources      : {
+                                    limits  : {
+                                        cpu   : "500m"
+                                        memory: "1Gi"
+                                    }
+                                    requests: {
+                                        cpu   : "250m"
+                                        memory: "512Mi"
+                                    }
+                                }
+                                securityContext: {
+                                    allowPrivilegeEscalation: false
+                                }
+                                volumeMounts   : [
+                                    [0]: {
+                                        mountPath: "/data"
+                                        name     : "data"
+                                    }
+                                    [1]: {
+                                        mountPath: "/run/secrets"
+                                        name     : "oauth-client"
+                                        readOnly : true
+                                    }
+                                ]
+                            }
+                        ]
+                        enableServiceLinks: false
+                        serviceAccountName: "fixture-basic"
+                        volumes           : [
+                            [0]: {
+                                name                 : "data"
+                                persistentVolumeClaim: {
+                                    claimName: "frontend-data"
+                                }
+                            }
+                            [1]: {
+                                name  : "oauth-client"
+                                secret: {
+                                    secretName: "fixture-oauth-client"
+                                }
+                            }
+                        ]
+                    }
+                }
+            }
+        + kubernetes:core/v1:Service: (create)
+            [urn=urn:pulumi:dev::fixture::kubernetes:yaml:ConfigGroup$kubernetes:core/v1:Service::fixture/frontend]
+            [provider=urn:pulumi:dev::fixture::pulumi:providers:kubernetes::gke::04da6b54-80e4-46f7-96ec-b56ff0331ba9]
+            apiVersion: "v1"
+            kind      : "Service"
+            metadata  : {
+                annotations: {
+                    cloud.google.com/backend-config: (json) {
+                        default: "frontend"
+                    }
+
+                    cloud.google.com/neg           : (json) {
+                        ingress: true
+                    }
+
+                    pulumi.com/patchForce          : "true"
+                }
+                labels     : {
+                    app: "frontend"
+                }
+                name       : "frontend"
+                namespace  : "fixture"
+            }
+            spec      : {
+                ports   : [
+                    [0]: {
+                        name      : "http"
+                        port      : 8501
+                        targetPort: "http"
+                    }
+                ]
+                selector: {
+                    app: "frontend"
+                }
+            }
+        + kubernetes:cloud.google.com/v1:BackendConfig: (create)
+            [urn=urn:pulumi:dev::fixture::kubernetes:yaml:ConfigGroup$kubernetes:cloud.google.com/v1:BackendConfig::fixture/frontend]
+            [provider=urn:pulumi:dev::fixture::pulumi:providers:kubernetes::gke::04da6b54-80e4-46f7-96ec-b56ff0331ba9]
+            apiVersion: "cloud.google.com/v1"
+            kind      : "BackendConfig"
+            metadata  : {
+                annotations: {
+                    pulumi.com/patchForce: "true"
+                }
+                name       : "frontend"
+                namespace  : "fixture"
+            }
+            spec      : {
+                connectionDraining: {
+                    drainingTimeoutSec: 30
+                }
+                healthCheck       : {
+                    checkIntervalSec: 15
+                    port            : 8501
+                    requestPath     : "/health"
+                    timeoutSec      : 5
+                    type            : "HTTP"
+                }
+                timeoutSec        : 180
+            }
+        + kubernetes:apps/v1:Deployment: (create)
+            [urn=urn:pulumi:dev::fixture::kubernetes:yaml:ConfigGroup$kubernetes:apps/v1:Deployment::fixture/classifier]
+            [provider=urn:pulumi:dev::fixture::pulumi:providers:kubernetes::gke::04da6b54-80e4-46f7-96ec-b56ff0331ba9]
+            apiVersion: "apps/v1"
+            kind      : "Deployment"
+            metadata  : {
+                annotations: {
+                    pulumi.com/patchForce: "true"
+                }
+                labels     : {
+                    app: "classifier"
+                }
+                name       : "classifier"
+                namespace  : "fixture"
+            }
+            spec      : {
+                replicas: 1
+                selector: {
+                    matchLabels: {
+                        app: "classifier"
+                    }
+                }
+                template: {
+                    metadata: {
+                        labels: {
+                            app: "classifier"
+                        }
+                    }
+                    spec    : {
+                        containers        : [
+                            [0]: {
+                                env            : [
+                                    [0]: {
+                                        name     : "GEMINI_THINKING_BUDGET"
+                                        valueFrom: {
+                                            configMapKeyRef: {
+                                                key : "CLASSIFIER_THINKING_BUDGET"
+                                                name: "fixture-config"
+                                            }
+                                        }
+                                    }
+                                ]
+                                envFrom        : [
+                                    [0]: {
+                                        configMapRef: {
+                                            name: "fixture-config"
+                                        }
+                                    }
+                                ]
+                                image          : "us-east1-docker.pkg.dev/fixture-ac215-96dhbm/fixture/classifier:73c15490a14a"
+                                livenessProbe  : {
+                                    failureThreshold   : 3
+                                    httpGet            : {
+                                        path: "/health"
+                                        port: "http"
+                                    }
+                                    initialDelaySeconds: 15
+                                    periodSeconds      : 20
+                                }
+                                name           : "classifier"
+                                ports          : [
+                                    [0]: {
+                                        containerPort: 8002
+                                        name         : "http"
+                                    }
+                                ]
+                                readinessProbe : {
+                                    failureThreshold: 3
+                                    httpGet         : {
+                                        path: "/health"
+                                        port: "http"
+                                    }
+                                    periodSeconds   : 10
+                                }
+                                resources      : {
+                                    limits  : {
+                                        cpu   : "500m"
+                                        memory: "1Gi"
+                                    }
+                                    requests: {
+                                        cpu   : "250m"
+                                        memory: "512Mi"
+                                    }
+                                }
+                                securityContext: {
+                                    allowPrivilegeEscalation: false
+                                }
+                            }
+                        ]
+                        enableServiceLinks: false
+                        serviceAccountName: "fixture-vertex"
+                    }
+                }
+            }
+        + kubernetes:core/v1:Service: (create)
+            [urn=urn:pulumi:dev::fixture::kubernetes:yaml:ConfigGroup$kubernetes:core/v1:Service::fixture/classifier]
+            [provider=urn:pulumi:dev::fixture::pulumi:providers:kubernetes::gke::04da6b54-80e4-46f7-96ec-b56ff0331ba9]
+            apiVersion: "v1"
+            kind      : "Service"
+            metadata  : {
+                annotations: {
+                    pulumi.com/patchForce: "true"
+                }
+                labels     : {
+                    app: "classifier"
+                }
+                name       : "classifier"
+                namespace  : "fixture"
+            }
+            spec      : {
+                ports   : [
+                    [0]: {
+                        name      : "http"
+                        port      : 8002
+                        targetPort: "http"
+                    }
+                ]
+                selector: {
+                    app: "classifier"
+                }
+            }
+        + kubernetes:apps/v1:Deployment: (create)
+            [urn=urn:pulumi:dev::fixture::kubernetes:yaml:ConfigGroup$kubernetes:apps/v1:Deployment::fixture/drafter]
+            [provider=urn:pulumi:dev::fixture::pulumi:providers:kubernetes::gke::04da6b54-80e4-46f7-96ec-b56ff0331ba9]
+            apiVersion: "apps/v1"
+            kind      : "Deployment"
+            metadata  : {
+                annotations: {
+                    pulumi.com/patchForce: "true"
+                }
+                labels     : {
+                    app: "drafter"
+                }
+                name       : "drafter"
+                namespace  : "fixture"
+            }
+            spec      : {
+                replicas: 1
+                selector: {
+                    matchLabels: {
+                        app: "drafter"
+                    }
+                }
+                template: {
+                    metadata: {
+                        labels: {
+                            app: "drafter"
+                        }
+                    }
+                    spec    : {
+                        containers        : [
+                            [0]: {
+                                env            : [
+                                    [0]: {
+                                        name     : "GEMINI_THINKING_BUDGET"
+                                        valueFrom: {
+                                            configMapKeyRef: {
+                                                key : "DRAFTER_THINKING_BUDGET"
+                                                name: "fixture-config"
+                                            }
+                                        }
+                                    }
+                                ]
+                                envFrom        : [
+                                    [0]: {
+                                        configMapRef: {
+                                            name: "fixture-config"
+                                        }
+                                    }
+                                ]
+                                image          : "us-east1-docker.pkg.dev/fixture-ac215-96dhbm/fixture/drafter:8748e24d086f"
+                                livenessProbe  : {
+                                    failureThreshold   : 3
+                                    httpGet            : {
+                                        path: "/health"
+                                        port: "http"
+                                    }
+                                    initialDelaySeconds: 15
+                                    periodSeconds      : 20
+                                }
+                                name           : "drafter"
+                                ports          : [
+                                    [0]: {
+                                        containerPort: 8003
+                                        name         : "http"
+                                    }
+                                ]
+                                readinessProbe : {
+                                    failureThreshold: 3
+                                    httpGet         : {
+                                        path: "/health"
+                                        port: "http"
+                                    }
+                                    periodSeconds   : 10
+                                }
+                                resources      : {
+                                    limits  : {
+                                        cpu   : "500m"
+                                        memory: "1Gi"
+                                    }
+                                    requests: {
+                                        cpu   : "250m"
+                                        memory: "512Mi"
+                                    }
+                                }
+                                securityContext: {
+                                    allowPrivilegeEscalation: false
+                                }
+                            }
+                        ]
+                        enableServiceLinks: false
+                        serviceAccountName: "fixture-vertex"
+                    }
+                }
+            }
+        + kubernetes:core/v1:Service: (create)
+            [urn=urn:pulumi:dev::fixture::kubernetes:yaml:ConfigGroup$kubernetes:core/v1:Service::fixture/drafter]
+            [provider=urn:pulumi:dev::fixture::pulumi:providers:kubernetes::gke::04da6b54-80e4-46f7-96ec-b56ff0331ba9]
+            apiVersion: "v1"
+            kind      : "Service"
+            metadata  : {
+                annotations: {
+                    pulumi.com/patchForce: "true"
+                }
+                labels     : {
+                    app: "drafter"
+                }
+                name       : "drafter"
+                namespace  : "fixture"
+            }
+            spec      : {
+                ports   : [
+                    [0]: {
+                        name      : "http"
+                        port      : 8003
+                        targetPort: "http"
+                    }
+                ]
+                selector: {
+                    app: "drafter"
+                }
+            }
+        + kubernetes:apps/v1:Deployment: (create)
+            [urn=urn:pulumi:dev::fixture::kubernetes:yaml:ConfigGroup$kubernetes:apps/v1:Deployment::fixture/tracker]
+            [provider=urn:pulumi:dev::fixture::pulumi:providers:kubernetes::gke::04da6b54-80e4-46f7-96ec-b56ff0331ba9]
+            apiVersion: "apps/v1"
+            kind      : "Deployment"
+            metadata  : {
+                annotations: {
+                    pulumi.com/patchForce: "true"
+                }
+                labels     : {
+                    app: "tracker"
+                }
+                name       : "tracker"
+                namespace  : "fixture"
+            }
+            spec      : {
+                replicas: 1
+                selector: {
+                    matchLabels: {
+                        app: "tracker"
+                    }
+                }
+                template: {
+                    metadata: {
+                        labels: {
+                            app: "tracker"
+                        }
+                    }
+                    spec    : {
+                        containers        : [
+                            [0]: {
+                                env            : [
+                                    [0]: {
+                                        name     : "GEMINI_THINKING_BUDGET"
+                                        valueFrom: {
+                                            configMapKeyRef: {
+                                                key : "TRACKER_THINKING_BUDGET"
+                                                name: "fixture-config"
+                                            }
+                                        }
+                                    }
+                                ]
+                                envFrom        : [
+                                    [0]: {
+                                        configMapRef: {
+                                            name: "fixture-config"
+                                        }
+                                    }
+                                ]
+                                image          : "us-east1-docker.pkg.dev/fixture-ac215-96dhbm/fixture/tracker:8748e24d086f"
+                                livenessProbe  : {
+                                    failureThreshold   : 3
+                                    httpGet            : {
+                                        path: "/health"
+                                        port: "http"
+                                    }
+                                    initialDelaySeconds: 15
+                                    periodSeconds      : 20
+                                }
+                                name           : "tracker"
+                                ports          : [
+                                    [0]: {
+                                        containerPort: 8004
+                                        name         : "http"
+                                    }
+                                ]
+                                readinessProbe : {
+                                    failureThreshold: 3
+                                    httpGet         : {
+                                        path: "/health"
+                                        port: "http"
+                                    }
+                                    periodSeconds   : 10
+                                }
+                                resources      : {
+                                    limits  : {
+                                        cpu   : "500m"
+                                        memory: "1Gi"
+                                    }
+                                    requests: {
+                                        cpu   : "250m"
+                                        memory: "512Mi"
+                                    }
+                                }
+                                securityContext: {
+                                    allowPrivilegeEscalation: false
+                                }
+                            }
+                        ]
+                        enableServiceLinks: false
+                        serviceAccountName: "fixture-vertex"
+                    }
+                }
+            }
+        + kubernetes:core/v1:Service: (create)
+            [urn=urn:pulumi:dev::fixture::kubernetes:yaml:ConfigGroup$kubernetes:core/v1:Service::fixture/tracker]
+            [provider=urn:pulumi:dev::fixture::pulumi:providers:kubernetes::gke::04da6b54-80e4-46f7-96ec-b56ff0331ba9]
+            apiVersion: "v1"
+            kind      : "Service"
+            metadata  : {
+                annotations: {
+                    pulumi.com/patchForce: "true"
+                }
+                labels     : {
+                    app: "tracker"
+                }
+                name       : "tracker"
+                namespace  : "fixture"
+            }
+            spec      : {
+                ports   : [
+                    [0]: {
+                        name      : "http"
+                        port      : 8004
+                        targetPort: "http"
+                    }
+                ]
+                selector: {
+                    app: "tracker"
+                }
+            }
+Retry #0; creation failed: frontendconfigs.networking.gke.io "fixture-frontend-config" already exists
+Retry #0; creation failed: namespaces "fixture" already exists
+Retry #0; creation failed: serviceaccounts "fixture-basic" already exists
+Retry #0; creation failed: serviceaccounts "fixture-vertex" already exists
+Retry #0; creation failed: configmaps "fixture-config" already exists
+Retry #0; creation failed: managedcertificates.networking.gke.io "fixture-cert" already exists
+Retry #0; creation failed: ingresses.networking.k8s.io "fixture" already exists
+Retry #0; creation failed: horizontalpodautoscalers.autoscaling "chat" already exists
+Retry #0; creation failed: horizontalpodautoscalers.autoscaling "api" already exists
+Retry #0; creation failed: persistentvolumeclaims "chroma-data" already exists
+Retry #0; creation failed: deployments.apps "chromadb" already exists
+Retry #0; creation failed: deployments.apps "api" already exists
+Retry #0; creation failed: services "chromadb" already exists
+Retry #0; creation failed: deployments.apps "chat" already exists
+Retry #0; creation failed: services "chat" already exists
+Retry #0; creation failed: persistentvolumeclaims "frontend-data" already exists
+Retry #0; creation failed: backendconfigs.cloud.google.com "frontend" already exists
+Retry #0; creation failed: services "api" already exists
+Retry #0; creation failed: services "tracker" already exists
+Retry #0; creation failed: deployments.apps "drafter" already exists
+Retry #0; creation failed: deployments.apps "tracker" already exists
+Retry #0; creation failed: services "drafter" already exists
+Retry #0; creation failed: services "frontend" already exists
+Retry #0; creation failed: services "classifier" already exists
+Retry #0; creation failed: deployments.apps "frontend" already exists
+Retry #0; creation failed: deployments.apps "classifier" already exists
+    --outputs:--
+  + cluster     : "fixture-cluster"
+  + redirect_uri: "https://34-107-217-80.sslip.io/auth/callback"
+  + registry    : "us-east1-docker.pkg.dev/fixture-ac215-96dhbm/fixture"
+  + static_ip   : "34.107.217.80"
+  + url         : "https://34-107-217-80.sslip.io"
+Resources:
+    + 30 to create
+    14 unchanged

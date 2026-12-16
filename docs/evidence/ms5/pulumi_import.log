@@ -1,0 +1,123 @@
+# pulumi import --file import.json --generate-code=false --protect=false --yes
+# deploy/pulumi, stack dev, 2026-12-15T23:54:37Z. Reads the 13 existing Google Cloud resources into Pulumi's state; changes nothing in Google Cloud.
+# The warnings are about the code Pulumi would generate for the cluster (we don't generate code).
+
+Previewing import (dev):
+@ previewing import....
+Downloading plugin gcp-10.6.0: starting
+Downloading plugin kubernetes-4.35.2: starting
+@ previewing import......
+Downloading plugin gcp-10.6.0: done
+Downloading plugin kubernetes-4.35.2: done
+Installing plugin gcp-10.6.0: starting
+Installing plugin kubernetes-4.35.2: starting
+Installing plugin kubernetes-4.35.2: done
+@ previewing import....
+Installing plugin gcp-10.6.0: done
+
+ +  pulumi:pulumi:Stack fixture-dev create 
+@ previewing import.......
+ =  gcp:container:Cluster cluster import 
+ =  gcp:projects:Service container.googleapis.com import 
+ =  gcp:projects:Service aiplatform.googleapis.com import 
+ =  gcp:artifactregistry:Repository repository import 
+ =  gcp:projects:Service artifactregistry.googleapis.com import 
+ =  gcp:projects:IAMMember gke-sa-logging.logWriter import 
+ =  gcp:projects:IAMMember pipeline-container-developer import 
+ =  gcp:compute:GlobalAddress static-ip import 
+ =  gcp:serviceaccount:Account gke-sa import 
+ =  gcp:projects:Service iamcredentials.googleapis.com import 
+ =  gcp:serviceaccount:IAMMember gke-sa-workload-identity import 
+ =  gcp:projects:Service compute.googleapis.com import 
+ =  gcp:projects:IAMMember gke-sa-aiplatform.user import 
+@ previewing import.....
+ =  gcp:container:Cluster cluster import warning: urn:pulumi:dev::fixture::gcp:container/cluster:Cluster::cluster verification warning: property "addonsConfig.parallelstoreCsiDriverConfig" is deprecated: `addonsConfig.parallelstore_csi_driver_config` is deprecated and will be removed in a future major release. Use `addonsConfig.lustre_csi_driver_config` instead.
+ =  gcp:container:Cluster cluster import warning: One or more imported inputs failed to validate. This is almost certainly a bug in the `gcp` provider. The import will still proceed, but you will need to edit the generated code after copying it into your program.
+ =  gcp:container:Cluster cluster import warning: gcp:container/cluster:Cluster resource 'cluster' has a problem: Conflicting configuration arguments. "addons_config.0.network_policy_config": conflicts with enable_autopilot. Examine values at 'cluster.addonsConfig.networkPolicyConfig'.
+ =  gcp:container:Cluster cluster import warning: gcp:container/cluster:Cluster resource 'cluster' has a problem: Conflicting configuration arguments. "addons_config.0.dns_cache_config": conflicts with enable_autopilot. Examine values at 'cluster.addonsConfig.dnsCacheConfig'.
+ =  gcp:container:Cluster cluster import warning: gcp:container/cluster:Cluster resource 'cluster' has a problem: Conflicting configuration arguments. "addons_config.0.stateful_ha_config": conflicts with enable_autopilot. Examine values at 'cluster.addonsConfig.statefulHaConfig'.
+ =  gcp:container:Cluster cluster import warning: gcp:container/cluster:Cluster resource 'cluster' has a problem: expected node_config.0.windows_node_config.0.osversion to be one of ["OS_VERSION_UNSPECIFIED" "OS_VERSION_LTSC2019" "OS_VERSION_LTSC2022"], got . Examine values at 'cluster.nodeConfig.windowsNodeConfig.osversion'.
+ =  gcp:container:Cluster cluster import warning: gcp:container/cluster:Cluster resource 'cluster' has a problem: expected cluster_autoscaling.0.auto_provisioning_defaults.0.disk_size to be at least (10), got 0. Examine values at 'cluster.clusterAutoscaling.autoProvisioningDefaults.diskSize'.
+ =  gcp:container:Cluster cluster import warning: gcp:container/cluster:Cluster resource 'cluster' has a problem: expected cluster_autoscaling.0.auto_provisioning_defaults.0.disk_type to be one of ["pd-standard" "pd-ssd" "pd-balanced" "hyperdisk-balanced"], got . Examine values at 'cluster.clusterAutoscaling.autoProvisioningDefaults.diskType'.
+ =  gcp:container:Cluster cluster import warning: gcp:container/cluster:Cluster resource 'cluster' has a problem: Conflicting configuration arguments. "cluster_autoscaling.0.enabled": conflicts with enable_autopilot. Examine values at 'cluster.clusterAutoscaling.enabled'.
+ =  gcp:container:Cluster cluster import warning: gcp:container/cluster:Cluster resource 'cluster' has a problem: Conflicting configuration arguments. "cluster_autoscaling.0.resource_limits": conflicts with enable_autopilot. Examine values at 'cluster.clusterAutoscaling.resourceLimits'.
+@ previewing import.....
+ +  pulumi:pulumi:Stack fixture-dev create 
+Diagnostics:
+  gcp:container:Cluster (cluster):
+    warning: urn:pulumi:dev::fixture::gcp:container/cluster:Cluster::cluster verification warning: property "addonsConfig.parallelstoreCsiDriverConfig" is deprecated: `addonsConfig.parallelstore_csi_driver_config` is deprecated and will be removed in a future major release. Use `addonsConfig.lustre_csi_driver_config` instead.
+    warning: One or more imported inputs failed to validate. This is almost certainly a bug in the `gcp` provider. The import will still proceed, but you will need to edit the generated code after copying it into your program.
+    warning: gcp:container/cluster:Cluster resource 'cluster' has a problem: Conflicting configuration arguments. "addons_config.0.network_policy_config": conflicts with enable_autopilot. Examine values at 'cluster.addonsConfig.networkPolicyConfig'.
+    warning: gcp:container/cluster:Cluster resource 'cluster' has a problem: Conflicting configuration arguments. "addons_config.0.dns_cache_config": conflicts with enable_autopilot. Examine values at 'cluster.addonsConfig.dnsCacheConfig'.
+    warning: gcp:container/cluster:Cluster resource 'cluster' has a problem: Conflicting configuration arguments. "addons_config.0.stateful_ha_config": conflicts with enable_autopilot. Examine values at 'cluster.addonsConfig.statefulHaConfig'.
+    warning: gcp:container/cluster:Cluster resource 'cluster' has a problem: expected node_config.0.windows_node_config.0.osversion to be one of ["OS_VERSION_UNSPECIFIED" "OS_VERSION_LTSC2019" "OS_VERSION_LTSC2022"], got . Examine values at 'cluster.nodeConfig.windowsNodeConfig.osversion'.
+    warning: gcp:container/cluster:Cluster resource 'cluster' has a problem: expected cluster_autoscaling.0.auto_provisioning_defaults.0.disk_size to be at least (10), got 0. Examine values at 'cluster.clusterAutoscaling.autoProvisioningDefaults.diskSize'.
+    warning: gcp:container/cluster:Cluster resource 'cluster' has a problem: expected cluster_autoscaling.0.auto_provisioning_defaults.0.disk_type to be one of ["pd-standard" "pd-ssd" "pd-balanced" "hyperdisk-balanced"], got . Examine values at 'cluster.clusterAutoscaling.autoProvisioningDefaults.diskType'.
+    warning: gcp:container/cluster:Cluster resource 'cluster' has a problem: Conflicting configuration arguments. "cluster_autoscaling.0.enabled": conflicts with enable_autopilot. Examine values at 'cluster.clusterAutoscaling.enabled'.
+    warning: gcp:container/cluster:Cluster resource 'cluster' has a problem: Conflicting configuration arguments. "cluster_autoscaling.0.resource_limits": conflicts with enable_autopilot. Examine values at 'cluster.clusterAutoscaling.resourceLimits'.
+
+Resources:
+    + 1 to create
+    = 13 to import
+    14 changes
+
+Importing (dev):
+
+ +  pulumi:pulumi:Stack fixture-dev creating (0s) 
+ =  gcp:projects:Service artifactregistry.googleapis.com importing (0s) 
+ =  gcp:projects:Service container.googleapis.com importing (0s) 
+ =  gcp:compute:GlobalAddress static-ip importing (0s) 
+ =  gcp:projects:Service compute.googleapis.com importing (0s) 
+ =  gcp:projects:Service aiplatform.googleapis.com importing (0s) 
+ =  gcp:projects:Service iamcredentials.googleapis.com importing (0s) 
+ =  gcp:artifactregistry:Repository repository importing (0s) 
+ =  gcp:container:Cluster cluster importing (0s) 
+ =  gcp:projects:IAMMember gke-sa-logging.logWriter importing (0s) 
+ =  gcp:serviceaccount:Account gke-sa importing (0s) 
+ =  gcp:projects:IAMMember gke-sa-aiplatform.user importing (0s) 
+ =  gcp:serviceaccount:IAMMember gke-sa-workload-identity importing (0s) 
+ =  gcp:projects:IAMMember pipeline-container-developer importing (0s) 
+ =  gcp:projects:IAMMember pipeline-container-developer imported (1s) 
+ =  gcp:compute:GlobalAddress static-ip imported (3s) 
+ =  gcp:projects:Service artifactregistry.googleapis.com imported (4s) 
+ =  gcp:projects:Service container.googleapis.com imported (4s) 
+ =  gcp:projects:Service compute.googleapis.com imported (4s) 
+ =  gcp:artifactregistry:Repository repository imported (6s) 
+ =  gcp:projects:IAMMember gke-sa-logging.logWriter imported (7s) 
+ =  gcp:projects:Service aiplatform.googleapis.com imported (7s) 
+ =  gcp:projects:Service iamcredentials.googleapis.com imported (7s) 
+ =  gcp:serviceaccount:Account gke-sa imported (7s) 
+ =  gcp:container:Cluster cluster importing (8s) warning: urn:pulumi:dev::fixture::gcp:container/cluster:Cluster::cluster verification warning: property "addonsConfig.parallelstoreCsiDriverConfig" is deprecated: `addonsConfig.parallelstore_csi_driver_config` is deprecated and will be removed in a future major release. Use `addonsConfig.lustre_csi_driver_config` instead.
+ =  gcp:container:Cluster cluster importing (8s) warning: One or more imported inputs failed to validate. This is almost certainly a bug in the `gcp` provider. The import will still proceed, but you will need to edit the generated code after copying it into your program.
+ =  gcp:container:Cluster cluster importing (8s) warning: gcp:container/cluster:Cluster resource 'cluster' has a problem: Conflicting configuration arguments. "cluster_autoscaling.0.enabled": conflicts with enable_autopilot. Examine values at 'cluster.clusterAutoscaling.enabled'.
+ =  gcp:container:Cluster cluster importing (8s) warning: gcp:container/cluster:Cluster resource 'cluster' has a problem: Conflicting configuration arguments. "cluster_autoscaling.0.resource_limits": conflicts with enable_autopilot. Examine values at 'cluster.clusterAutoscaling.resourceLimits'.
+ =  gcp:container:Cluster cluster importing (8s) warning: gcp:container/cluster:Cluster resource 'cluster' has a problem: expected cluster_autoscaling.0.auto_provisioning_defaults.0.disk_size to be at least (10), got 0. Examine values at 'cluster.clusterAutoscaling.autoProvisioningDefaults.diskSize'.
+ =  gcp:container:Cluster cluster importing (8s) warning: gcp:container/cluster:Cluster resource 'cluster' has a problem: expected cluster_autoscaling.0.auto_provisioning_defaults.0.disk_type to be one of ["pd-standard" "pd-ssd" "pd-balanced" "hyperdisk-balanced"], got . Examine values at 'cluster.clusterAutoscaling.autoProvisioningDefaults.diskType'.
+ =  gcp:container:Cluster cluster importing (8s) warning: gcp:container/cluster:Cluster resource 'cluster' has a problem: expected node_config.0.windows_node_config.0.osversion to be one of ["OS_VERSION_UNSPECIFIED" "OS_VERSION_LTSC2019" "OS_VERSION_LTSC2022"], got . Examine values at 'cluster.nodeConfig.windowsNodeConfig.osversion'.
+ =  gcp:container:Cluster cluster importing (8s) warning: gcp:container/cluster:Cluster resource 'cluster' has a problem: Conflicting configuration arguments. "addons_config.0.dns_cache_config": conflicts with enable_autopilot. Examine values at 'cluster.addonsConfig.dnsCacheConfig'.
+ =  gcp:container:Cluster cluster importing (8s) warning: gcp:container/cluster:Cluster resource 'cluster' has a problem: Conflicting configuration arguments. "addons_config.0.network_policy_config": conflicts with enable_autopilot. Examine values at 'cluster.addonsConfig.networkPolicyConfig'.
+ =  gcp:container:Cluster cluster importing (8s) warning: gcp:container/cluster:Cluster resource 'cluster' has a problem: Conflicting configuration arguments. "addons_config.0.stateful_ha_config": conflicts with enable_autopilot. Examine values at 'cluster.addonsConfig.statefulHaConfig'.
+ =  gcp:container:Cluster cluster imported (8s) warning: gcp:container/cluster:Cluster resource 'cluster' has a problem: Conflicting configuration arguments. "addons_config.0.stateful_ha_config": conflicts with enable_autopilot. Examine values at 'cluster.addonsConfig.statefulHaConfig'.
+ =  gcp:projects:IAMMember gke-sa-aiplatform.user imported (8s) 
+ =  gcp:serviceaccount:IAMMember gke-sa-workload-identity imported (9s) 
+ +  pulumi:pulumi:Stack fixture-dev created 
+Diagnostics:
+  gcp:container:Cluster (cluster):
+    warning: urn:pulumi:dev::fixture::gcp:container/cluster:Cluster::cluster verification warning: property "addonsConfig.parallelstoreCsiDriverConfig" is deprecated: `addonsConfig.parallelstore_csi_driver_config` is deprecated and will be removed in a future major release. Use `addonsConfig.lustre_csi_driver_config` instead.
+    warning: One or more imported inputs failed to validate. This is almost certainly a bug in the `gcp` provider. The import will still proceed, but you will need to edit the generated code after copying it into your program.
+    warning: gcp:container/cluster:Cluster resource 'cluster' has a problem: Conflicting configuration arguments. "cluster_autoscaling.0.enabled": conflicts with enable_autopilot. Examine values at 'cluster.clusterAutoscaling.enabled'.
+    warning: gcp:container/cluster:Cluster resource 'cluster' has a problem: Conflicting configuration arguments. "cluster_autoscaling.0.resource_limits": conflicts with enable_autopilot. Examine values at 'cluster.clusterAutoscaling.resourceLimits'.
+    warning: gcp:container/cluster:Cluster resource 'cluster' has a problem: expected cluster_autoscaling.0.auto_provisioning_defaults.0.disk_size to be at least (10), got 0. Examine values at 'cluster.clusterAutoscaling.autoProvisioningDefaults.diskSize'.
+    warning: gcp:container/cluster:Cluster resource 'cluster' has a problem: expected cluster_autoscaling.0.auto_provisioning_defaults.0.disk_type to be one of ["pd-standard" "pd-ssd" "pd-balanced" "hyperdisk-balanced"], got . Examine values at 'cluster.clusterAutoscaling.autoProvisioningDefaults.diskType'.
+    warning: gcp:container/cluster:Cluster resource 'cluster' has a problem: expected node_config.0.windows_node_config.0.osversion to be one of ["OS_VERSION_UNSPECIFIED" "OS_VERSION_LTSC2019" "OS_VERSION_LTSC2022"], got . Examine values at 'cluster.nodeConfig.windowsNodeConfig.osversion'.
+    warning: gcp:container/cluster:Cluster resource 'cluster' has a problem: Conflicting configuration arguments. "addons_config.0.dns_cache_config": conflicts with enable_autopilot. Examine values at 'cluster.addonsConfig.dnsCacheConfig'.
+    warning: gcp:container/cluster:Cluster resource 'cluster' has a problem: Conflicting configuration arguments. "addons_config.0.network_policy_config": conflicts with enable_autopilot. Examine values at 'cluster.addonsConfig.networkPolicyConfig'.
+    warning: gcp:container/cluster:Cluster resource 'cluster' has a problem: Conflicting configuration arguments. "addons_config.0.stateful_ha_config": conflicts with enable_autopilot. Examine values at 'cluster.addonsConfig.statefulHaConfig'.
+
+Resources:
+    + 1 created
+    = 13 imported
+    14 changes
+
+Duration: 24s
+
