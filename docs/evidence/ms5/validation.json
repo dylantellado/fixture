@@ -1,0 +1,92 @@
+{
+  "passed": true,
+  "checks": [
+    {
+      "name": "complete_run",
+      "value": 150,
+      "threshold": 100,
+      "passed": true,
+      "detail": "150 scored, 0 failed (need >= 100 and 0 failed)"
+    },
+    {
+      "name": "scheduling_label_recall",
+      "value": 1.0,
+      "threshold": 0.95,
+      "passed": true,
+      "detail": "1.0000 >= 0.95"
+    },
+    {
+      "name": "hard_negative_accuracy",
+      "value": 1.0,
+      "threshold": 0.9,
+      "passed": true,
+      "detail": "1.0000 >= 0.9"
+    },
+    {
+      "name": "label_macro_f1",
+      "value": 1.0,
+      "threshold": 0.95,
+      "passed": true,
+      "detail": "1.0000 >= 0.95"
+    },
+    {
+      "name": "needs_response_recall",
+      "value": 0.9608,
+      "threshold": 0.94,
+      "passed": true,
+      "detail": "0.9608 >= 0.94"
+    }
+  ],
+  "metrics": {
+    "messages": 150,
+    "scored": 150,
+    "failures": 0,
+    "label_accuracy": 1.0,
+    "scheduling_label_recall": 1.0,
+    "scheduling_messages": 131,
+    "hard_negative_accuracy": 1.0,
+    "hard_negatives": 19,
+    "label_macro_f1": 1.0,
+    "per_label": {
+      "new_request": {
+        "f1": 1.0,
+        "support": 25,
+        "recall": 1.0
+      },
+      "proposed_times": {
+        "f1": 1.0,
+        "support": 44,
+        "recall": 1.0
+      },
+      "acceptance": {
+        "f1": 1.0,
+        "support": 49,
+        "recall": 1.0
+      },
+      "reschedule": {
+        "f1": 1.0,
+        "support": 10,
+        "recall": 1.0
+      },
+      "assistant_handoff": {
+        "f1": 1.0,
+        "support": 3,
+        "recall": 1.0
+      },
+      "none": {
+        "f1": 1.0,
+        "support": 19,
+        "recall": 1.0
+      }
+    },
+    "needs_response_recall": 0.9607843137254902,
+    "needs_response_true": 51,
+    "label_confusion": {}
+  },
+  "thresholds": {
+    "scheduling_label_recall": 0.95,
+    "hard_negative_accuracy": 0.9,
+    "label_macro_f1": 0.95,
+    "needs_response_recall": 0.94
+  }
+}

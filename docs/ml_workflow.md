@@ -77,6 +77,15 @@ change fails the gate, investigate with train-split runs (`experiments/classifie
 | **Code change** (rules, harness, classifier, data code) | A pull request merged into main. The CI `deploy` job ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml)) deploys the app, then checks whether the push touched `src/classifier`, `docs/data/labeling_rules.md`, `experiments/classifier_tuning`, `src/pipeline`, `src/generate`, `src/ingest`, `src/preprocess`, `dvc.lock` or `data/base.dvc`. | If it did: `run_pipeline.sh --direct --no-upload --classifier-image …/classifier:<commit>` compiles the pipeline with the classifier built from that commit and submits it on the current data version (already in the bucket). The pipeline validates and deploys that classifier only if it passes. If the data version isn't uploaded yet, the job warns and skips. |
 | **By hand** | `src/pipeline/run_pipeline.sh --direct [--wait]`, or with `--no-deploy` to score and validate without deploying. | The same pipeline. |
 
+**Status (Dec 15, 2026):** the code-change trigger is live in CI. The new-data trigger is written
+and tested (`src/pipeline/trigger/`) but **not deployed**: the Cloud Functions API isn't enabled in
+the project and `deploy_trigger.sh` hasn't been run, so a new data version starts a run through CI
+(commit `dvc.lock`) or by hand, not by itself. The MS5 runs on Dec 15 were started by hand
+(`run_pipeline.sh --direct`); the first two passed the gate and then failed in `deploy-classifier`
+(Google's gcloud image no longer installed `kubectl`), fixed in #44. The run with that fix,
+`fixture-data-eval-deploy-20261215154733`, passed the gate and deployed the classifier: all 7 steps
+green ([evidence](evidence/ms5/README.md)).
+
 The rest of the app deploys on every merge without the gate (its correctness is covered by the
 tests in CI). The classifier's Deployment is the exception: `deploy/deploy.sh` keeps whatever image
 it runs, so **only a pipeline run that passed the gate changes the classifier** (the very first
@@ -113,7 +122,7 @@ kubectl -n fixture rollout undo deployment/classifier                          #
 deploy/deploy.sh --no-build --classifier-image <registry>/classifier:<commit>  # a specific one
 ```
 
-## One-time setup (already done for MS3 except the last two)
+## One-time setup (1, 3 and 4 done; 2, the new-data trigger, not deployed)
 
 1. `experiments/classifier_tuning/cloud/setup.sh`: the `fixture-tuning@` service account the
    pipeline runs as (Vertex AI, the DVC bucket, the W&B key in Secret Manager).
