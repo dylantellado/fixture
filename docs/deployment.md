@@ -81,8 +81,9 @@ into the ConfigMap `rag-corpus`, recreates the `rag-index` Job and waits for it.
 
 ### Sign-in and usage limits
 
-Google sign-in on the deployed app works only for the OAuth consent screen's **test users**
-(Testing mode), and logins expire after about 7 days. Without signing in, only the sign-in, About
+Google sign-in on the deployed app works for any Google account: the OAuth app is published (In
+production) but unverified, so Google shows an "unverified app" warning first, and at most 100
+users can ever sign in. Without signing in, only the sign-in, About
 and Privacy pages open; the no-sign-in demo chat was removed after the showcase. A user's first
 sign-in opens the one-time setup page (`/setup`) before the dashboard.
 
